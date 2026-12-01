@@ -148,6 +148,9 @@ Wayland의 아래 알려진 차단 문제도 남아 있다.
 - codex의 `exec` 기본 sandbox는 Android에서 못 뜬다 — `sandbox failed: Permission denied
   (os error 13)`. 0.153.4 때부터 같은 bwrap/Android 비호환이며 이번 상향과 무관하다.
   명령을 실제로 돌리려면 `-c sandbox_mode=danger-full-access` 같은 해제가 필요하다.
+- agy(Antigravity CLI) 핀 1.5.20 (2026-12-01 추가, 업스트림 Android/Bionic 빌드) —
+  `app-install.sh install agy`로 설치 후 실행·Google 로그인까지 사용자 확인.
+  래퍼의 `AGY_CLI_DISABLE_AUTO_UPDATE=1`로 1.5.20에 머무는지(`app_verify_agy`)는 미확인
 
 ## 주의사항
 
