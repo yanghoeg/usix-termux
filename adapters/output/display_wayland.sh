@@ -8,7 +8,7 @@ _anland_has_kgsl() { [ -r /dev/kgsl-3d0 ]; }
 
 display_preflight() {
     if [ "$(uname -m)" != aarch64 ] || ! _anland_has_kgsl; then
-        ui_error "Anland native Wayland는 현재 ARM64 Snapdragon(Adreno/KGSL) 기기가 필요합니다. 이 기기에서는 --display x11을 사용하세요."
+        ui_error "$(msg "Anland native Wayland currently needs an ARM64 Snapdragon (Adreno/KGSL) device. Use --display x11 on this device." "Anland native Wayland는 현재 ARM64 Snapdragon(Adreno/KGSL) 기기가 필요합니다. 이 기기에서는 --display x11을 사용하세요.")"
         return 1
     fi
     _anland_apk_variant >/dev/null

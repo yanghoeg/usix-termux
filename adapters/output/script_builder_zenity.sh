@@ -82,22 +82,23 @@ _setup_session_audio() (
     # opened in an existing desktop may have inherited the TCP client address.
     unset PULSE_SERVER
     export LD_PRELOAD="$_PA_PRELOAD"
-    pulseaudio --start --exit-idle-time=-1 || return 1
+    # 멈춘 오디오 HAL이 데스크탑 시작까지 막지 않도록 시간 제한을 둔다
+    timeout 10 pulseaudio --start --exit-idle-time=-1 || return 1
     local modules id name args loaded=false
-    modules=$(pactl list short modules) || return 1
+    modules=$(timeout 5 pactl list short modules) || return 1
     while IFS=$'\t' read -r id name args _; do
         [ "$name" = module-native-protocol-tcp ] || continue
         case "$args" in
             'auth-ip-acl=127.0.0.1 auth-anonymous=1')
                 # Replace the listener from earlier generated launchers.
-                pactl unload-module "$id" || return 1
+                timeout 5 pactl unload-module "$id" || return 1
                 ;;
             'listen=127.0.0.1 auth-anonymous=0 auth-ip-acl=127.0.0.1')
                 loaded=true
                 ;;
         esac
     done <<< "$modules"
-    [ "$loaded" = true ] || pactl load-module module-native-protocol-tcp \
+    [ "$loaded" = true ] || timeout 5 pactl load-module module-native-protocol-tcp \
         listen=127.0.0.1 auth-anonymous=0 auth-ip-acl=127.0.0.1 >/dev/null
 )
 _setup_session_audio || echo "WARN: 로컬 PulseAudio 연결을 시작하지 못했습니다." >&2

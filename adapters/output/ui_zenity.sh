@@ -7,6 +7,8 @@
 # DISPLAY=:1.0 환경에서만 동작
 # =============================================================================
 
+source "$(dirname "${BASH_SOURCE[0]}")/ui_lang.sh"
+
 ui_info() {
     zenity --info \
         --title="Termux XFCE Installer" \
@@ -17,7 +19,7 @@ ui_info() {
 
 ui_warn() {
     zenity --warning \
-        --title="경고" \
+        --title="$(msg "Warning" "경고")" \
         --text="$1" \
         --width=400 2>/dev/null \
     || echo "[WARN] $1"
@@ -25,7 +27,7 @@ ui_warn() {
 
 ui_error() {
     zenity --error \
-        --title="오류" \
+        --title="$(msg "Error" "오류")" \
         --text="$1" \
         --width=400 2>/dev/null \
     || echo "[ERROR] $1" >&2
@@ -48,7 +50,7 @@ ui_select() {
     result=$(zenity --list --radiolist \
         --title="$title" \
         --text="$prompt" \
-        --column="선택" --column="항목" \
+        --column="$(msg "Select" "선택")" --column="$(msg "Item" "항목")" \
         "${zenity_args[@]}" \
         --width=500 --height=400 2>/dev/null) || return 1
 
@@ -58,7 +60,7 @@ ui_select() {
 ui_confirm() {
     local message="$1"
     zenity --question \
-        --title="확인" \
+        --title="$(msg "Confirm" "확인")" \
         --text="$message" \
         --width=400 2>/dev/null
 }
@@ -68,7 +70,7 @@ ui_input() {
     local default="${2:-}"
 
     zenity --entry \
-        --title="입력" \
+        --title="$(msg "Input" "입력")" \
         --text="$prompt" \
         --entry-text="$default" \
         --width=400 2>/dev/null

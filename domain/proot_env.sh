@@ -38,18 +38,18 @@ _proot_rootfs() {
 # -----------------------------------------------------------------------------
 
 setup_proot_install() {
-    ui_info "${PROOT_DISTRO} proot-distro 설치"
+    ui_info "$(msg "Installing ${PROOT_DISTRO} proot-distro" "${PROOT_DISTRO} proot-distro 설치")"
 
     # 의존성 보강: --proot-only 모드는 setup_termux_base를 건너뛰므로
     # proot-distro 패키지가 없을 수 있다. 도메인이 자기 런타임 의존성을 보장.
     if ! command -v proot-distro >/dev/null 2>&1; then
-        ui_info "proot-distro 패키지가 없어 먼저 설치합니다 (PKGS_TERMUX_PROOT)"
+        ui_info "$(msg "proot-distro package missing; installing it first (PKGS_TERMUX_PROOT)" "proot-distro 패키지가 없어 먼저 설치합니다 (PKGS_TERMUX_PROOT)")"
         pkg_update
         for _p in "${PKGS_TERMUX_PROOT[@]}"; do
             if pkg_is_installed "$_p"; then
-                ui_info "  ${_p} — 이미 설치됨"
+                ui_info "$(msg "  ${_p} — already installed" "  ${_p} — 이미 설치됨")"
             else
-                ui_info "  ${_p} 설치 중..."
+                ui_info "$(msg "  Installing ${_p}..." "  ${_p} 설치 중...")"
                 pkg_install "$_p"
             fi
         done
@@ -58,25 +58,25 @@ setup_proot_install() {
 
     # 이미 설치된 경우 건너뜀
     [ -d "$(_proot_rootfs)" ] && {
-        ui_warn "${PROOT_DISTRO}가 이미 설치되어 있습니다. 건너뜁니다."
+        ui_warn "$(msg "${PROOT_DISTRO} is already installed. Skipping." "${PROOT_DISTRO}가 이미 설치되어 있습니다. 건너뜁니다.")"
         return 0
     }
     proot_install "$PROOT_DISTRO"
 }
 
 setup_proot_update() {
-    ui_info "${PROOT_DISTRO} 패키지 업데이트"
+    ui_info "$(msg "Updating ${PROOT_DISTRO} packages" "${PROOT_DISTRO} 패키지 업데이트")"
     # 사용자 생성 전 단계이므로 root로 실행
     proot_pkg_update_root
 }
 
 setup_proot_user() {
     local username="$PROOT_USER"
-    ui_info "${PROOT_DISTRO} 사용자 생성: ${username}"
+    ui_info "$(msg "Creating ${PROOT_DISTRO} user: ${username}" "${PROOT_DISTRO} 사용자 생성: ${username}")"
 
     local home_dir="$(_proot_rootfs)/home/${username}"
     [ -d "$home_dir" ] && {
-        ui_warn "사용자 ${username}이 이미 존재합니다. 건너뜁니다."
+        ui_warn "$(msg "User ${username} already exists. Skipping." "사용자 ${username}이 이미 존재합니다. 건너뜁니다.")"
         return 0
     }
 
@@ -93,7 +93,7 @@ setup_proot_user() {
 }
 
 setup_proot_base_packages() {
-    ui_info "${PROOT_DISTRO} 기본 패키지 설치"
+    ui_info "$(msg "Installing ${PROOT_DISTRO} base packages" "${PROOT_DISTRO} 기본 패키지 설치")"
 
     # sudo가 base에 없으면 proot_pkg_install(sudo 기반) 자체가 실패
     # → root로 먼저 설치 후 sudoers ���구성
@@ -111,13 +111,13 @@ setup_proot_base_packages() {
             for p in "${_pkgs[@]}"; do
                 ((++_i))
                 if proot_pkg_is_installed "$p"; then
-                    ui_info "  (${_i}/${_total}) ${p} — 이미 설치됨"
+                    ui_info "$(msg "  (${_i}/${_total}) ${p} — already installed" "  (${_i}/${_total}) ${p} — 이미 설치됨")"
                 else
-                    ui_info "  (${_i}/${_total}) ${p} 설치 중..."
+                    ui_info "$(msg "  (${_i}/${_total}) Installing ${p}..." "  (${_i}/${_total}) ${p} 설치 중...")"
                     # 개별 패키지의 apt 설치 실패로 나머지 base 패키지 설치가
                     # 전부 중단되지 않도록 경고 후 계속 진행 (archlinux 분기와 동일 패턴)
                     proot_pkg_install "$p" || \
-                        echo "[WARN] $p: apt 설치 오류 (계속 진행)" >&2
+                        echo "[WARN] $(msg "$p: apt install error (continuing)" "$p: apt 설치 오류 (계속 진행)")" >&2
                 fi
             done
             ;;
@@ -127,12 +127,12 @@ setup_proot_base_packages() {
             for p in "${_pkgs[@]}"; do
                 ((++_i))
                 if proot_pkg_is_installed "$p"; then
-                    ui_info "  (${_i}/${_total}) ${p} — 이미 설치됨"
+                    ui_info "$(msg "  (${_i}/${_total}) ${p} — already installed" "  (${_i}/${_total}) ${p} — 이미 설치됨")"
                 else
-                    ui_info "  (${_i}/${_total}) ${p} 설치 중..."
+                    ui_info "$(msg "  (${_i}/${_total}) Installing ${p}..." "  (${_i}/${_total}) ${p} 설치 중...")"
                     # proot 내부 systemd/udev hook 실패(exit 1)는 패키지 설치 자체와 무관 → 무시
                     proot_pkg_install "$p" || \
-                        echo "[WARN] $p: pacman hook 오류 (패키지는 설치됨)" >&2
+                        echo "[WARN] $(msg "$p: pacman hook error (package is installed)" "$p: pacman hook 오류 (패키지는 설치됨)")" >&2
                 fi
             done
             ;;
@@ -140,7 +140,7 @@ setup_proot_base_packages() {
 }
 
 setup_proot_env() {
-    ui_info "${PROOT_DISTRO} 환경변수 설정"
+    ui_info "$(msg "Setting ${PROOT_DISTRO} environment variables" "${PROOT_DISTRO} 환경변수 설정")"
     local rootfs; rootfs="$(_proot_rootfs)"
     local bashrc="${rootfs}/home/${PROOT_USER}/.bashrc"
     local profile_d="${rootfs}/etc/profile.d"
@@ -200,7 +200,7 @@ EOF
 }
 
 setup_proot_timezone() {
-    ui_info "${PROOT_DISTRO} 시간대 설정"
+    ui_info "$(msg "Setting ${PROOT_DISTRO} timezone" "${PROOT_DISTRO} 시간대 설정")"
     local tz
     tz=$(getprop persist.sys.timezone 2>/dev/null || echo "Asia/Seoul")
     tz="${tz:-Asia/Seoul}"
@@ -212,7 +212,7 @@ setup_proot_timezone() {
 
 setup_proot_fancybash() {
     local username="$PROOT_USER"
-    ui_info "${PROOT_DISTRO} 프롬프트 설정"
+    ui_info "$(msg "Setting up ${PROOT_DISTRO} prompt" "${PROOT_DISTRO} 프롬프트 설정")"
 
     local dst="$(_proot_rootfs)/home/${username}/.fancybash.sh"
     if [ -f "$dst" ]; then
@@ -227,7 +227,7 @@ setup_proot_fancybash() {
 }
 
 setup_proot_cursor_theme() {
-    ui_info "${PROOT_DISTRO} 커서 테마(dist-dark) 적용"
+    ui_info "$(msg "Applying ${PROOT_DISTRO} cursor theme (dist-dark)" "${PROOT_DISTRO} 커서 테마(dist-dark) 적용")"
     local src="$PREFIX/share/icons/dist-dark"
     local dst="$(_proot_rootfs)/usr/share/icons/dist-dark"
 
@@ -236,13 +236,13 @@ setup_proot_cursor_theme() {
     # 의존성 보강: --proot-only 모드는 setup_xfce_theme를 건너뛰므로 dist-dark가 없을 수 있다.
     # _install_fluent_cursor가 로드돼 있으면 자동 다운로드 (xfce_env.sh와 함께 source된 경우).
     if [ ! -d "$src" ] && declare -F _install_fluent_cursor >/dev/null 2>&1; then
-        ui_info "  dist-dark 미존재 → _install_fluent_cursor 자동 호출"
+        ui_info "$(msg "  dist-dark missing → calling _install_fluent_cursor" "  dist-dark 미존재 → _install_fluent_cursor 자동 호출")"
         _install_fluent_cursor || true
     fi
 
     # 여전히 없으면 cosmetic 실패이므로 경고 후 skip (set -e에서 distro 전체 중단 방지)
     [ -d "$src" ] || {
-        ui_warn "dist-dark 커서 테마를 준비하지 못했습니다 — 커서 테마 적용을 건너뜁니다."
+        ui_warn "$(msg "Could not prepare the dist-dark cursor theme — skipping cursor theme setup." "dist-dark 커서 테마를 준비하지 못했습니다 — 커서 테마 적용을 건너뜁니다.")"
         return 0
     }
 
@@ -255,7 +255,7 @@ setup_proot_cursor_theme() {
 }
 
 setup_proot_conky() {
-    ui_info "${PROOT_DISTRO} Conky 설정 복사"
+    ui_info "$(msg "Copying ${PROOT_DISTRO} Conky config" "${PROOT_DISTRO} Conky 설정 복사")"
     local username="$PROOT_USER"
     local config_dst="$(_proot_rootfs)/home/${username}/.config"
 
@@ -268,7 +268,7 @@ setup_proot_conky() {
         if [ -d "$conky_src" ]; then
             cp -rn "$conky_src/." "$config_dst/"
         else
-            ui_warn "conky 소스 디렉토리를 찾을 수 없습니다: ${conky_src}"
+            ui_warn "$(msg "conky source directory not found: ${conky_src}" "conky 소스 디렉토리를 찾을 수 없습니다: ${conky_src}")"
         fi
 
         # 이모지 폰트 복사
@@ -291,10 +291,11 @@ setup_proot_conky() {
 # proot 제거 (테스트용 distro 정리)
 # 사용법: PROOT_DISTRO=ubuntu PROOT_USER=<username> bash -c 'source domain/proot_env.sh && teardown_proot'
 teardown_proot() {
-    local distro="${PROOT_DISTRO:?PROOT_DISTRO 필요}"
+    declare -F msg >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../adapters/output/ui_lang.sh"
+    local distro="${PROOT_DISTRO:?$(msg "PROOT_DISTRO required" "PROOT_DISTRO 필요")}"
     local user="${PROOT_USER:-}"
 
-    ui_info "${distro} proot 제거 중..."
+    ui_info "$(msg "Removing ${distro} proot..." "${distro} proot 제거 중...")"
 
     # rootfs 제거
     proot_remove "$distro"
@@ -315,7 +316,7 @@ teardown_proot() {
         sed -i "s/^PROOT_USER=\"${user}\"/PROOT_USER=\"\"/" "$cfg"
     fi
 
-    ui_info "${distro} 제거 완료."
+    ui_info "$(msg "${distro} removed." "${distro} 제거 완료.")"
 }
 
 setup_proot_alias() {

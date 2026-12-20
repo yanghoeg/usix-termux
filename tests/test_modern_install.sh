@@ -83,7 +83,9 @@ _test_launcher_reads_selection() {
     nimf() { :; }
     pulseaudio() { :; }
     pacmd() { :; }
-    export -f nimf pulseaudio pacmd
+    # 실행기는 오디오 명령을 timeout으로 감싼다 — 스텁 함수가 그대로 불리게 한다
+    timeout() { shift; "$@"; }
+    export -f nimf pulseaudio pacmd timeout
     display_emit_kill_session() { echo '_kill_display_session() { :; }'; }
     display_emit_session_detect() { echo '_DISPLAY_SERVER=x11'; }
     display_emit_server_start() { echo 'XDISPLAY=:7'; }

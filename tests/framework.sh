@@ -8,6 +8,9 @@ _FAIL=0
 _SKIP=0
 _CURRENT_SUITE=""
 
+# 기존 테스트는 한국어 메시지를 검증한다. 영어 출력은 테스트마다 INSTALL_LANG=en으로 확인한다.
+export INSTALL_LANG=ko
+
 # 색상
 _RED='\033[0;31m'
 _GREEN='\033[0;32m'

@@ -68,7 +68,7 @@ usix-termux/
 │   ├── framework.sh, mocks.sh, run_tests.sh, autopilot.sh
 │   ├── test_domain_{termux,xfce,proot,locale_ko}.sh
 │   ├── test_{ports,adapters,adapters_deb,app_installer}.sh
-│   ├── test_{e2e_install,input_interactive,install_matrix}.sh
+│   ├── test_{e2e_install,input_interactive,install_matrix,install_ux}.sh
 │   ├── test_prun_{ld_preload,runtime}.sh, test_hostinfo.sh
 │   ├── batch_test_appinstaller.sh
 │   └── INSTALL_MATRIX.md
@@ -155,6 +155,15 @@ Wayland의 아래 알려진 차단 문제도 남아 있다.
 ## 주의사항
 
 - `set -euo pipefail` 사용 중 — 오류 시 즉시 종료
+- **설치기 메시지 언어**: 설치 중 출력하는 문장은 `msg "<English>" "<한국어>"`(`adapters/output/ui_lang.sh`,
+  UI 어댑터가 source)로 쓴다. `INSTALL_LANG`(en|ko, `--lang`)이 없으면 LC_ALL/LC_MESSAGES/LANG 중 처음 설정된
+  값이나 Android `persist.sys.locale`(없으면 `ro.product.locale`)이 ko일 때 한국어, 그 밖에는 영어 — Termux 기본
+  LANG(en_US)은 신호로 보지 않는다. 생성되는 런타임 스크립트(prun, startXFCE 대화상자 등)와 App Installer는
+  아직 한국어만이다. 테스트는 `tests/framework.sh`가 `INSTALL_LANG=ko`로 고정한다
+- **설치 로그·진행 표시**: install.sh는 대화형 입력 뒤 전체 출력을 `~/termux-xfce-install.log`에 남긴다
+  (`TERMUX_XFCE_INSTALL_LOG=""`이면 끔, 색 코드는 지움). 터미널 실행 시 `_pkg_progress_run`이 pkg·proot 설치
+  명령의 출력을 로그로만 보내고 경과 시간과 마지막 줄 한 줄을 갱신한다(5분 무출력 경고, 실패 시 마지막 20줄).
+  apt 호출은 `PKG_APT_OPTS`(재시도 3·타임아웃 30초·잠금 대기 300초)를 쓴다
 - `local` 키워드는 bash 함수 내에서만 유효 (함수 밖에서 쓰면 에러)
 - Termux 패키지: `--force-confold` 옵션으로 설정 파일 충돌 방지
 - **패키지 배치 규칙**: `PKGS_TERMUX_*`(항상 설치)에는 **termux-main + x11-repo** 패키지가

@@ -2,6 +2,8 @@
 # Desktop review regressions use temporary rootfs trees and GUI stubs only.
 _DESKTOP_REVIEW_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 source "$_DESKTOP_REVIEW_ROOT/tests/framework.sh"
+# domain/termux_env.sh의 메시지는 msg 도우미를 쓴다
+source "$_DESKTOP_REVIEW_ROOT/adapters/output/ui_lang.sh"
 
 _desktop_review_setup() {
     local sb="$1"

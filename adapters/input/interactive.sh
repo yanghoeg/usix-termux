@@ -12,23 +12,24 @@
 # 여기서 취소를 명시적으로 잡아 안내 메시지를 보여주고, install.sh 트랩이 예외 처리하는
 # 130(SIGINT 관례)으로 종료해 실패 메시지가 뜨지 않게 한다.
 _interactive_cancel() {
-    ui_info "설치를 취소했습니다."
+    ui_info "$(msg "Installation cancelled." "설치를 취소했습니다.")"
     exit 130
 }
 
 resolve_interactive_inputs() {
     # proot 설치 여부
     if [ "${SKIP_PROOT:-false}" = "false" ] && [ -z "${PROOT_DISTRO:-}" ]; then
-        local distro_choice
+        local distro_choice none_choice
+        none_choice=$(msg "none (Termux native only)" "없음 (Termux native만)")
         distro_choice=$(ui_select \
-            "proot-distro 선택" \
-            "설치할 Linux 환경을 선택하세요 (Termux native XFCE는 항상 설치됩니다):" \
+            "$(msg "Choose a proot distro" "proot-distro 선택")" \
+            "$(msg "Choose a Linux environment to install (Termux native XFCE is always installed):" "설치할 Linux 환경을 선택하세요 (Termux native XFCE는 항상 설치됩니다):")" \
             "ubuntu" \
             "archlinux" \
-            "없음 (Termux native만)") || _interactive_cancel
+            "$none_choice") || _interactive_cancel
 
         case "$distro_choice" in
-            "없음 (Termux native만)")
+            "$none_choice")
                 SKIP_PROOT=true
                 PROOT_DISTRO=""
                 ;;
@@ -41,7 +42,7 @@ resolve_interactive_inputs() {
 
     # proot를 실제로 설치할 때만 사용자 이름을 묻는다.
     if [ "${SKIP_PROOT:-false}" != "true" ] && [ -z "${PROOT_USER:-}" ]; then
-        PROOT_USER=$(ui_input "사용자 이름(id)을 입력하세요" "user") || _interactive_cancel
+        PROOT_USER=$(ui_input "$(msg "Enter a user name (id)" "사용자 이름(id)을 입력하세요")" "user") || _interactive_cancel
         export PROOT_USER
     fi
 
@@ -52,10 +53,10 @@ resolve_interactive_inputs() {
         if [ "${INSTALL_NONINTERACTIVE:-false}" != true ] && [ -t 1 ]; then
             local display_choice
             display_choice=$(ui_select \
-                "디스플레이 서버 선택" \
-                "디스플레이 서버와 데스크탑을 선택하세요:" \
-                "x11 (termux-x11 + XFCE — 기본 권장)" \
-                "wayland (Anland + KDE Plasma — 실사용 불가, docs/wayland-anland.md 참고)") || _interactive_cancel
+                "$(msg "Choose a display server" "디스플레이 서버 선택")" \
+                "$(msg "Choose a display server and desktop:" "디스플레이 서버와 데스크탑을 선택하세요:")" \
+                "$(msg "x11 (termux-x11 + XFCE — recommended default)" "x11 (termux-x11 + XFCE — 기본 권장)")" \
+                "$(msg "wayland (Anland + KDE Plasma — not usable yet, see docs/wayland-anland.md)" "wayland (Anland + KDE Plasma — 실사용 불가, docs/wayland-anland.md 참고)")") || _interactive_cancel
 
             case "$display_choice" in
                 wayland*) DISPLAY_SERVER="wayland" ;;

@@ -6,6 +6,8 @@
 # ui.sh 포트의 터미널(echo) 구현체
 # =============================================================================
 
+source "$(dirname "${BASH_SOURCE[0]}")/ui_lang.sh"
+
 _C_GREEN='\033[0;32m'
 _C_YELLOW='\033[1;33m'
 _C_RED='\033[0;31m'
@@ -44,14 +46,14 @@ ui_select() {
 
     local choice=""
     while true; do
-        read -r -p "선택 (1-${#options[@]}): " choice </dev/tty || return 1
+        read -r -p "$(msg "Choose" "선택") (1-${#options[@]}): " choice </dev/tty || return 1
         if [[ "$choice" =~ ^[0-9]+$ ]] && \
            [ "$choice" -ge 1 ] && \
            [ "$choice" -le "${#options[@]}" ]; then
             echo "${options[$((choice-1))]}"
             return 0
         fi
-        echo "올바른 번호를 입력하세요." >&2
+        echo "$(msg "Enter a valid number." "올바른 번호를 입력하세요.")" >&2
     done
 }
 
@@ -64,7 +66,7 @@ ui_confirm() {
         case "$answer" in
             [Yy]) return 0 ;;
             [Nn]) return 1 ;;
-            *) echo "y 또는 n을 입력하세요." ;;
+            *) echo "$(msg "Enter y or n." "y 또는 n을 입력하세요.")" ;;
         esac
     done
 }
@@ -75,7 +77,7 @@ ui_input() {
     local value=""
 
     if [ -n "$default" ]; then
-        read -r -p "${prompt} [기본값: ${default}]: " value </dev/tty || return 1
+        read -r -p "${prompt} [$(msg "default" "기본값"): ${default}]: " value </dev/tty || return 1
         echo "${value:-$default}"
     else
         read -r -p "${prompt}: " value </dev/tty || return 1

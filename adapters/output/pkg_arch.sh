@@ -15,19 +15,19 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pkg_common_proot.sh"
 # -----------------------------------------------------------------------------
 
 proot_pkg_install() {
-    proot_exec sudo pacman -S --noconfirm --needed "$@"
+    _pkg_progress_run proot_exec sudo pacman -S --noconfirm --needed "$@"
 }
 
 proot_pkg_install_root() {
-    proot_exec_root pacman -S --noconfirm --needed "$@"
+    _pkg_progress_run proot_exec_root pacman -S --noconfirm --needed "$@"
 }
 
 proot_pkg_update() {
-    proot_exec sudo pacman -Syu --noconfirm
+    _pkg_progress_run proot_exec sudo pacman -Syu --noconfirm
 }
 
 proot_pkg_update_root() {
-    proot_exec_root pacman -Syu --noconfirm
+    _pkg_progress_run proot_exec_root pacman -Syu --noconfirm
 }
 
 proot_pkg_remove() {

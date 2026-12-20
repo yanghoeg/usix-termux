@@ -11,7 +11,7 @@
 # -----------------------------------------------------------------------------
 
 setup_termux_base() {
-    ui_info "Termux 기본 환경 설정 시작"
+    ui_info "$(msg "Starting Termux base setup" "Termux 기본 환경 설정 시작")"
 
     _setup_termux_properties
     _setup_termux_repos
@@ -29,7 +29,7 @@ setup_termux_base() {
 }
 
 setup_termux_shortcuts() {
-    ui_info "Termux 단축키(startXFCE) 설정"
+    ui_info "$(msg "Setting up Termux shortcuts (startXFCE)" "Termux 단축키(startXFCE) 설정")"
     _setup_start_xfce
     _setup_kill_display
     _setup_prun
@@ -53,36 +53,36 @@ termux_download_and_open_apk() {
 
     if [ ! -d "$dl_dir" ]; then
         dl_dir="$HOME"
-        ui_warn "storage/downloads 없음 — $dl_dir/$apk_filename 에 저장합니다."
+        ui_warn "$(msg "storage/downloads not found — saving to $dl_dir/$apk_filename." "storage/downloads 없음 — $dl_dir/$apk_filename 에 저장합니다.")"
     fi
     local apk_path="$dl_dir/$apk_filename" apk_tmp
 
     if [ "$cache_policy" = versioned ] && _valid_apk "$apk_path"; then
-        ui_warn "APK가 이미 다운로드되어 있습니다: ${apk_path}"
+        ui_warn "$(msg "Downloaded APK already exists: ${apk_path}" "APK가 이미 다운로드되어 있습니다: ${apk_path}")"
     else
         apk_tmp=$(mktemp "$dl_dir/.apk.XXXXXX") || {
-            ui_warn "APK 저장용 임시 파일을 만들지 못했습니다: $dl_dir"
+            ui_warn "$(msg "Could not create a temporary file for the APK: $dl_dir" "APK 저장용 임시 파일을 만들지 못했습니다: $dl_dir")"
             return 0
         }
         if ! wget -q "$apk_url" -O "$apk_tmp"; then
             rm -f -- "$apk_tmp"
-            ui_warn "APK 다운로드 실패: ${apk_url}"
+            ui_warn "$(msg "APK download failed: ${apk_url}" "APK 다운로드 실패: ${apk_url}")"
             return 0
         fi
         if ! _valid_apk "$apk_tmp"; then
             rm -f -- "$apk_tmp"
-            ui_warn "APK 형식 검증 실패: ${apk_url}"
+            ui_warn "$(msg "APK format check failed: ${apk_url}" "APK 형식 검증 실패: ${apk_url}")"
             return 0
         fi
         if ! mv -fT -- "$apk_tmp" "$apk_path"; then
             rm -f -- "$apk_tmp"
-            ui_warn "APK를 저장하지 못했습니다: $apk_path"
+            ui_warn "$(msg "Could not save the APK: $apk_path" "APK를 저장하지 못했습니다: $apk_path")"
             return 0
         fi
     fi
 
     termux-open "$apk_path" 2>/dev/null || \
-        ui_warn "APK 자동 열기 실패 — 수동으로 설치하세요: ${apk_path}"
+        ui_warn "$(msg "Could not open the APK automatically — install it manually: ${apk_path}" "APK 자동 열기 실패 — 수동으로 설치하세요: ${apk_path}")"
 }
 
 _setup_termux_companion_apk() {
@@ -92,9 +92,9 @@ _setup_termux_companion_apk() {
         F_DROID)
             local page="https://f-droid.org/packages/$package/"
             termux-open-url "$page" 2>/dev/null ||
-                ui_warn "F-Droid에서 $package 설치: $page"
+                ui_warn "$(msg "Install $package from F-Droid: $page" "F-Droid에서 $package 설치: $page")"
             ;;
-        *) ui_warn "$package 애드온은 현재 Termux와 같은 배포처에서 설치하세요." ;;
+        *) ui_warn "$(msg "Install the $package add-on from the same source as your current Termux." "$package 애드온은 현재 Termux와 같은 배포처에서 설치하세요.")" ;;
     esac
 }
 
@@ -112,12 +112,12 @@ setup_termux_float_apk() {
 
 setup_termux_widget() {
     local apk_url='https://github.com/termux/termux-widget/releases/download/v0.15.0/termux-widget-app_v0.15.0+github.debug.apk'
-    ui_info "Termux-Widget 설치"
+    ui_info "$(msg "Installing Termux-Widget" "Termux-Widget 설치")"
 
     [ -d "$HOME/.shortcuts" ] || mkdir -p "$HOME/.shortcuts"
 
     if ! ls "$HOME/.shortcuts/startXFCE" &>/dev/null; then
-        ui_warn "startXFCE 단축키가 없습니다. setup_termux_shortcuts 를 먼저 실행하세요."
+        ui_warn "$(msg "startXFCE shortcut not found. Run setup_termux_shortcuts first." "startXFCE 단축키가 없습니다. setup_termux_shortcuts 를 먼저 실행하세요.")"
     fi
 
     _setup_termux_companion_apk com.termux.widget "$apk_url" 'termux-widget-v0.15.0-github.apk'
@@ -126,7 +126,7 @@ setup_termux_widget() {
 # Termux:Boot — 기기 부팅 시 ~/.termux/boot/ 안의 스크립트를 실행하는 애드온.
 # APK 설치 후 최소 한 번 앱을 열어야 활성화된다(Android 제약).
 setup_termux_boot_apk() {
-    ui_info "Termux:Boot 설치 (부팅 시 서비스 자동 기동)"
+    ui_info "$(msg "Installing Termux:Boot (starts services at boot)" "Termux:Boot 설치 (부팅 시 서비스 자동 기동)")"
     _setup_termux_companion_apk com.termux.boot \
         'https://github.com/termux/termux-boot/releases/download/v0.8.1/termux-boot-app_v0.8.1+github.debug.apk' \
         'termux-boot-v0.8.1-github.apk'
@@ -227,9 +227,9 @@ _install_base_packages() {
     for p in "${all_pkgs[@]}"; do
         ((++i))
         if pkg_is_installed "$p"; then
-            ui_info "  (${i}/${total}) ${p} — 이미 설치됨"
+            ui_info "$(msg "  (${i}/${total}) ${p} — already installed" "  (${i}/${total}) ${p} — 이미 설치됨")"
         else
-            ui_info "  (${i}/${total}) ${p} 설치 중..."
+            ui_info "$(msg "  (${i}/${total}) Installing ${p}..." "  (${i}/${total}) ${p} 설치 중...")"
             pkg_install "$p"
         fi
     done
@@ -265,8 +265,8 @@ _setup_locale() {
     # 기본 설치는 컴파일러를 새로 받지 않고, 갱신에 실패해도 기존 훅으로 계속한다.
     if [ -s "$PREFIX/lib/force_gettext.so" ] && declare -F _build_force_gettext >/dev/null; then
         _build_force_gettext --no-compiler-install ||
-            ui_warn "한글 UI 훅을 갱신하지 못해 기존 force_gettext.so를 유지합니다. App Installer의 한글 로케일 업그레이드로 다시 시도할 수 있습니다."
-        setup_korean_rc || ui_warn "한글 RC 블록을 갱신하지 못했습니다."
+            ui_warn "$(msg "Could not update the Korean UI hook; keeping the existing force_gettext.so. You can retry with the Korean locale upgrade in App Installer." "한글 UI 훅을 갱신하지 못해 기존 force_gettext.so를 유지합니다. App Installer의 한글 로케일 업그레이드로 다시 시도할 수 있습니다.")"
+        setup_korean_rc || ui_warn "$(msg "Could not update the Korean RC block." "한글 RC 블록을 갱신하지 못했습니다.")"
     fi
     local block
     block=$(cat << 'LOCALE'
@@ -350,7 +350,7 @@ KOREAN
         ' "$target" > "$staged" || status=$?
         case "$status" in
             0) ;;
-            3) ui_warn "직접 수정된 한글 RC 블록은 그대로 둡니다: $rc" ;;
+            3) ui_warn "$(msg "Leaving the manually edited Korean RC block as is: $rc" "직접 수정된 한글 RC 블록은 그대로 둡니다: $rc")" ;;
             *) rm -f -- "$staged"; return 1 ;;
         esac
         if cmp -s "$staged" "$target"; then
@@ -410,9 +410,9 @@ _setup_zsh_p10k() {
     # zsh로 바뀐 채 ~/.zshrc가 없는 상태로 install 전체가 중단되는 걸 방지.
     local p10k_dir="$HOME/powerlevel10k"
     if [ ! -d "$p10k_dir" ]; then
-        ui_info "Powerlevel10k 설치 중..."
+        ui_info "$(msg "Installing Powerlevel10k..." "Powerlevel10k 설치 중...")"
         if ! git clone --depth=1 https://github.com/romkatv/powerlevel10k.git "$p10k_dir"; then
-            ui_warn "Powerlevel10k 설치 실패 — zsh 전환을 건너뜁니다"
+            ui_warn "$(msg "Powerlevel10k install failed — skipping the switch to zsh" "Powerlevel10k 설치 실패 — zsh 전환을 건너뜁니다")"
             return 0
         fi
     fi
@@ -421,20 +421,20 @@ _setup_zsh_p10k() {
     local plugin_dir="$HOME/.zsh/plugins"
     mkdir -p "$plugin_dir"
     if [ ! -d "$plugin_dir/zsh-autosuggestions" ]; then
-        ui_info "zsh-autosuggestions 설치 중..."
+        ui_info "$(msg "Installing zsh-autosuggestions..." "zsh-autosuggestions 설치 중...")"
         git clone --depth=1 https://github.com/zsh-users/zsh-autosuggestions \
-            "$plugin_dir/zsh-autosuggestions" || ui_warn "zsh-autosuggestions 설치 실패 — 건너뜁니다"
+            "$plugin_dir/zsh-autosuggestions" || ui_warn "$(msg "zsh-autosuggestions install failed — skipping" "zsh-autosuggestions 설치 실패 — 건너뜁니다")"
     fi
     if [ ! -d "$plugin_dir/zsh-syntax-highlighting" ]; then
-        ui_info "zsh-syntax-highlighting 설치 중..."
+        ui_info "$(msg "Installing zsh-syntax-highlighting..." "zsh-syntax-highlighting 설치 중...")"
         git clone --depth=1 https://github.com/zsh-users/zsh-syntax-highlighting \
-            "$plugin_dir/zsh-syntax-highlighting" || ui_warn "zsh-syntax-highlighting 설치 실패 — 건너뜁니다"
+            "$plugin_dir/zsh-syntax-highlighting" || ui_warn "$(msg "zsh-syntax-highlighting install failed — skipping" "zsh-syntax-highlighting 설치 실패 — 건너뜁니다")"
     fi
 
     # ~/.zshrc: 없으면 신규 생성, 있으면 p10k 블록만 멱등 추가(사용자 커스터마이즈 보존)
     local zshrc="$HOME/.zshrc"
     if [ ! -f "$zshrc" ]; then
-        ui_info "$HOME/.zshrc 생성"
+        ui_info "$(msg "Creating $HOME/.zshrc" "$HOME/.zshrc 생성")"
         cat > "$zshrc" << 'ZSHRC'
 # Enable Powerlevel10k instant prompt. Should stay close to the top of ~/.zshrc.
 if [[ -r "${XDG_CACHE_HOME:-$HOME/.cache}/p10k-instant-prompt-${(%):-%n}.zsh" ]]; then
@@ -518,7 +518,7 @@ _setup_input_method() {
     # only imports an existing selection and installs the shared environment hook.
     local helper="${BASH_SOURCE[0]%/*}/../app-installer/lib/input_method.sh"
     if [ ! -r "$helper" ]; then
-        ui_error "app-installer 서브모듈이 필요합니다: git submodule update --init"
+        ui_error "$(msg "The app-installer submodule is required: git submodule update --init" "app-installer 서브모듈이 필요합니다: git submodule update --init")"
         return 1
     fi
     source "$helper"
@@ -985,11 +985,11 @@ _build_hostinfo_proc() {
     mkdir -p "$libexec" &&
         cp -f "${SCRIPT_DIR}/assets/hostinfo_proc.c" "${SCRIPT_DIR}/assets/hostinfo_net.c" "$libexec/" || return 1
     if ! command -v clang >/dev/null 2>&1; then
-        ui_info "clang이 없어 네이티브 htop 훅은 clang이 설치된 뒤 처음 htop을 실행할 때 빌드됩니다."
+        ui_info "$(msg "clang is not installed; the native htop hook will be built the first time htop runs after clang is installed." "clang이 없어 네이티브 htop 훅은 clang이 설치된 뒤 처음 htop을 실행할 때 빌드됩니다.")"
         return 0
     fi
     "$PREFIX/bin/termux-xfce-hostinfo" build ||
-        { ui_warn "네이티브 htop용 /proc 훅(hostinfo_proc.so) 빌드에 실패했습니다."; return 1; }
+        { ui_warn "$(msg "Failed to build the /proc hook for native htop (hostinfo_proc.so)." "네이티브 htop용 /proc 훅(hostinfo_proc.so) 빌드에 실패했습니다.")"; return 1; }
 }
 
 # prun-gui: proot GUI 앱 실행 시 로딩 알림 표시
@@ -1037,7 +1037,7 @@ _migrate_desktop_to_prun_gui() {
     for f in "$apps_dir"/*.desktop "$HOME/Desktop"/*.desktop; do
         [ -f "$f" ] || continue
         if ! desktop_migrate_proot_launcher "$f" "${1:-}"; then
-            ui_warn "기존 런처를 보존합니다: $f"
+            ui_warn "$(msg "Keeping the existing launcher: $f" "기존 런처를 보존합니다: $f")"
             [ -z "${1:-}" ] || return 1
         fi
     done

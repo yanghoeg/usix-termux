@@ -18,7 +18,7 @@ proot_install() {
     if [ "$1" = archlinux ] && [ "$(uname -m)" = aarch64 ] &&
        command -v python3 >/dev/null 2>&1 &&
        python3 -c 'import proot_distro' 2>/dev/null; then
-        _proot_install_arch_arm64
+        _pkg_progress_run _proot_install_arch_arm64
         return $?
     fi
 
@@ -28,9 +28,9 @@ proot_install() {
     # 를 실행. LD_PRELOAD가 unset이면 함수 exit 1 → distro_setup(set -e) 실패.
     # Termux 일반 세션은 자동 설정되지만 외부 spawn 셸(Claude Code 등)에선 미설정.
     if [ -z "${LD_PRELOAD-}" ] && [ -e "${PREFIX}/lib/libtermux-exec.so" ]; then
-        LD_PRELOAD="${PREFIX}/lib/libtermux-exec.so" proot-distro install "$1"
+        _pkg_progress_run env LD_PRELOAD="${PREFIX}/lib/libtermux-exec.so" proot-distro install "$1"
     else
-        proot-distro install "$1"
+        _pkg_progress_run proot-distro install "$1"
     fi
 }
 

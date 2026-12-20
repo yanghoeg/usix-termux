@@ -181,7 +181,7 @@ display_setup_apk() {
     local apk_name="termux-x11-universal-debug.apk"
     if [ "${TERMUX_APP__APK_RELEASE:-${TERMUX_APK_RELEASE:-}}" = GITHUB ]; then
         if _termux_x11_regular_installed; then
-            ui_warn "Termux:X11 일반판을 업데이트합니다. Termux:X11을 제거하고 termux-x11-universal-sharedUid-debug.apk를 설치하면 X11 화면을 보는 동안에도 큰 CPU 코어를 씁니다."
+            ui_warn "$(msg "Updating the regular Termux:X11 build. If you uninstall Termux:X11 and install termux-x11-universal-sharedUid-debug.apk instead, the big CPU cores stay in use while you view the X11 screen." "Termux:X11 일반판을 업데이트합니다. Termux:X11을 제거하고 termux-x11-universal-sharedUid-debug.apk를 설치하면 X11 화면을 보는 동안에도 큰 CPU 코어를 씁니다.")"
         else
             apk_name="termux-x11-universal-sharedUid-debug.apk"
         fi

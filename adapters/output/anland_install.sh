@@ -14,13 +14,13 @@ _anland_apk_variant() {
     fi
     case "$variant" in
         standard|compatible) printf '%s\n' "$variant" ;;
-        *) ui_error "ANLAND_APK_VARIANT는 standard 또는 compatible이어야 합니다."; return 1 ;;
+        *) ui_error "$(msg "ANLAND_APK_VARIANT must be standard or compatible." "ANLAND_APK_VARIANT는 standard 또는 compatible이어야 합니다.")"; return 1 ;;
     esac
 }
 
 _anland_load_fetch() {
     local lib="$_ANLAND_REPO_ROOT/app-installer/lib/fetch.sh"
-    [ -f "$lib" ] || { ui_error "app-installer/lib/fetch.sh 없음. git submodule update --init 실행이 필요합니다."; return 1; }
+    [ -f "$lib" ] || { ui_error "$(msg "app-installer/lib/fetch.sh is missing. Run git submodule update --init." "app-installer/lib/fetch.sh 없음. git submodule update --init 실행이 필요합니다.")"; return 1; }
     source "$lib"
 }
 
@@ -35,7 +35,7 @@ _anland_deb() {
             -o Dpkg::Options::="--force-confold" "$deb" || return 1
         installed=$(dpkg-query -W -f='${Status} ${Version}' "$name" 2>/dev/null) || return 1
         [ "${installed#* }" = "ok installed $version" ] || {
-            ui_error "$name $version 설치 확인 실패: $installed"; return 1;
+            ui_error "$(msg "$name $version install check failed: $installed" "$name $version 설치 확인 실패: $installed")"; return 1;
         }
     fi
     apt-mark hold "$name" || return 1
@@ -46,7 +46,7 @@ anland_install_runtime() {
     local work variant rc=0
     variant=$(_anland_apk_variant) || return 1
     work=$(mktemp -d "${TMPDIR:-/tmp}/anland-install.XXXXXX") || return 1
-    ui_info "Anland 5.13.3 + KWin 및 호환 Mesa/Xwayland 설치 (버전 고정)"
+    ui_info "$(msg "Installing Anland 5.13.3 + KWin with matching Mesa/Xwayland (pinned versions)" "Anland 5.13.3 + KWin 및 호환 Mesa/Xwayland 설치 (버전 고정)")"
     _anland_deb mesa 26.2.0-1 "$_ANLAND_MESA_BASE/mesa_26.2.0-1_aarch64.deb" \
         5adfa7b3000bdce3ff660afb40e069e95508b0ab5c54c29dd9732111a548cfeb "$work/mesa.deb" || rc=$?
     if [ "$rc" -eq 0 ]; then
@@ -95,6 +95,6 @@ anland_install_apk() {
         chmod 600 "$tmp"
         mv "$tmp" "$apk" || return 1
     fi
-    ui_info "Anland APK ($variant): Android 설치 화면에서 설치를 완료하세요. 다른 APK 종류로 전환할 때는 기존 Anland 제거가 필요합니다."
-    termux-open "$apk" 2>/dev/null || ui_warn "APK를 직접 열어 설치하세요: $apk"
+    ui_info "$(msg "Anland APK ($variant): finish installing it on the Android install screen. Switching to the other APK variant requires uninstalling the existing Anland first." "Anland APK ($variant): Android 설치 화면에서 설치를 완료하세요. 다른 APK 종류로 전환할 때는 기존 Anland 제거가 필요합니다.")"
+    termux-open "$apk" 2>/dev/null || ui_warn "$(msg "Open the APK yourself to install it: $apk" "APK를 직접 열어 설치하세요: $apk")"
 }

@@ -46,7 +46,7 @@ _repo_asset_path() {
 _install_repo_asset() {
     local name="$1" target="$2" source_path
     source_path=$(_repo_asset_path "$name") || {
-        ui_warn "저장소 자산을 찾을 수 없습니다: $name"
+        ui_warn "$(msg "Repository asset not found: $name" "저장소 자산을 찾을 수 없습니다: $name")"
         return 1
     }
     cp "$source_path" "$target"
@@ -57,7 +57,7 @@ _install_repo_asset() {
 # -----------------------------------------------------------------------------
 
 setup_xfce_packages() {
-    ui_info "XFCE 패키지 설치"
+    ui_info "$(msg "Installing XFCE packages" "XFCE 패키지 설치")"
     # 패키지 설치 전에 Desktop 생성 — desktop-file-utils trigger가
     # pkg install 중에 ~/Desktop에 .desktop 파일을 복사하려 시도하기 때문
     mkdir -p "$HOME/Desktop"
@@ -67,9 +67,9 @@ setup_xfce_packages() {
     for p in "${_pkgs[@]}"; do
         ((++i))
         if pkg_is_installed "$p"; then
-            ui_info "  (${i}/${total}) ${p} — 이미 설치됨"
+            ui_info "$(msg "  (${i}/${total}) ${p} — already installed" "  (${i}/${total}) ${p} — 이미 설치됨")"
         else
-            ui_info "  (${i}/${total}) ${p} 설치 중..."
+            ui_info "$(msg "  (${i}/${total}) Installing ${p}..." "  (${i}/${total}) ${p} 설치 중...")"
             pkg_install "$p"
         fi
     done
@@ -80,9 +80,9 @@ setup_xfce_packages() {
     IFS=' ' read -ra _dp_arr <<< "$(display_get_packages)"
     for _dp in "${_dp_arr[@]}"; do
         if pkg_is_installed "$_dp"; then
-            ui_info "  ${_dp} — 이미 설치됨 (display)"
+            ui_info "$(msg "  ${_dp} — already installed (display)" "  ${_dp} — 이미 설치됨 (display)")"
         else
-            ui_info "  ${_dp} 설치 중... (display)"
+            ui_info "$(msg "  Installing ${_dp}... (display)" "  ${_dp} 설치 중... (display)")"
             pkg_install "$_dp"
         fi
     done
@@ -99,15 +99,15 @@ setup_xfce_packages() {
 
 setup_xfce_theme() {
     # 테마/커서는 선택적 — 다운로드 실패 시 경고만 출력하고 계속 진행
-    ui_info "WhiteSur-Dark 테마 설치"
+    ui_info "$(msg "Installing WhiteSur-Dark theme" "WhiteSur-Dark 테마 설치")"
     _install_whitesur_theme || true
-    ui_info "Fluent 커서 아이콘 설치"
+    ui_info "$(msg "Installing Fluent cursor icons" "Fluent 커서 아이콘 설치")"
     _install_fluent_cursor || true
 }
 
 setup_xfce_fonts() {
     # 폰트는 선택적 — 다운로드 실패 시 경고만 출력하고 계속 진행
-    ui_info "폰트 설치 (CascadiaCode, Meslo Nerd, Noto Emoji)"
+    ui_info "$(msg "Installing fonts (CascadiaCode, Meslo Nerd, Noto Emoji)" "폰트 설치 (CascadiaCode, Meslo Nerd, Noto Emoji)")"
     mkdir -p "$HOME/.fonts"
     _install_cascadia_code || true
     _install_meslo_nerd    || true
@@ -119,7 +119,7 @@ setup_xfce_fonts() {
 
 setup_xfce_wallpaper() {
     # 배경화면은 선택적 — 다운로드 실패 시 경고만 출력하고 계속 진행
-    ui_info "배경화면 다운로드"
+    ui_info "$(msg "Downloading wallpapers" "배경화면 다운로드")"
     local bg_dir="$PREFIX/share/backgrounds/xfce"
     mkdir -p "$bg_dir"
 
@@ -131,7 +131,7 @@ setup_xfce_wallpaper() {
 
 setup_xfce_fancybash() {
     local username="$1"
-    ui_info "fancybash 설치 (Termux)"
+    ui_info "$(msg "Installing fancybash (Termux)" "fancybash 설치 (Termux)")"
     _install_fancybash "$username" "termux"
 }
 
@@ -155,7 +155,7 @@ _migrate_autostart_not_show_in_kde() {
 }
 
 setup_xfce_autostart() {
-    ui_info "자동시작 설정 (Conky, Flameshot)"
+    ui_info "$(msg "Configuring autostart (Conky, Flameshot)" "자동시작 설정 (Conky, Flameshot)")"
     _setup_autostart_config
     _disable_conky_autostart
     _migrate_fix_x11_input
@@ -189,11 +189,11 @@ _install_whitesur_theme() (
 
     local zip="WhiteSur-${_WHITESUR_VER}.zip"
     _download_verified_asset "$_WHITESUR_URL" "$tmpdir/$zip" "$_WHITESUR_SHA256" \
-        || { ui_warn "WhiteSur 테마 다운로드 실패"; return 1; }
+        || { ui_warn "$(msg "WhiteSur theme download failed" "WhiteSur 테마 다운로드 실패")"; return 1; }
     unzip -o -q "$tmpdir/$zip" -d "$tmpdir" \
-        || { ui_warn "WhiteSur 테마 압축 해제 실패"; return 1; }
+        || { ui_warn "$(msg "WhiteSur theme unzip failed" "WhiteSur 테마 압축 해제 실패")"; return 1; }
     tar -xf "$tmpdir/WhiteSur-gtk-theme-${_WHITESUR_VER}/release/WhiteSur-Dark.tar.xz" -C "$tmpdir" \
-        || { ui_warn "WhiteSur 테마 tar 해제 실패"; return 1; }
+        || { ui_warn "$(msg "WhiteSur theme tar extraction failed" "WhiteSur 테마 tar 해제 실패")"; return 1; }
     mv "$tmpdir/WhiteSur-Dark/" "$PREFIX/share/themes/"
 )
 
@@ -207,9 +207,9 @@ _install_fluent_cursor() (
 
     local zip="Fluent-${_FLUENT_VER}.zip"
     _download_verified_asset "$_FLUENT_URL" "$tmpdir/$zip" "$_FLUENT_SHA256" \
-        || { ui_warn "Fluent 커서 다운로드 실패"; return 1; }
+        || { ui_warn "$(msg "Fluent cursor download failed" "Fluent 커서 다운로드 실패")"; return 1; }
     unzip -o -q "$tmpdir/$zip" -d "$tmpdir" \
-        || { ui_warn "Fluent 커서 압축 해제 실패"; return 1; }
+        || { ui_warn "$(msg "Fluent cursor unzip failed" "Fluent 커서 압축 해제 실패")"; return 1; }
     # proot-only 클린 설치에서는 native XFCE 패키지가 이 경로를 만들지 않는다.
     mkdir -p "$PREFIX/share/icons"
     rm -rf "$PREFIX/share/icons/dist" "$PREFIX/share/icons/dist-dark"
@@ -226,9 +226,9 @@ _install_cascadia_code() (
 
     local zip="CascadiaCode-${_CASCADIA_VER}.zip"
     _download_verified_asset "$_CASCADIA_URL" "$tmpdir/$zip" "$_CASCADIA_SHA256" \
-        || { ui_warn "CascadiaCode 폰트 다운로드 실패"; return 1; }
+        || { ui_warn "$(msg "CascadiaCode font download failed" "CascadiaCode 폰트 다운로드 실패")"; return 1; }
     unzip -q "$tmpdir/$zip" -d "$tmpdir" \
-        || { ui_warn "CascadiaCode 폰트 압축 해제 실패"; return 1; }
+        || { ui_warn "$(msg "CascadiaCode font unzip failed" "CascadiaCode 폰트 압축 해제 실패")"; return 1; }
     mv "$tmpdir/otf/static/"*.otf "$HOME/.fonts/" 2>/dev/null || true
     mv "$tmpdir/ttf/"*.ttf       "$HOME/.fonts/" 2>/dev/null || true
 )
@@ -243,9 +243,9 @@ _install_meslo_nerd() (
     trap 'rm -rf "$tmpdir"' EXIT
 
     _download_verified_asset "$_MESLO_URL" "$tmpdir/Meslo.zip" "$_MESLO_SHA256" \
-        || { ui_warn "Meslo Nerd Font 다운로드 실패"; return 1; }
+        || { ui_warn "$(msg "Meslo Nerd Font download failed" "Meslo Nerd Font 다운로드 실패")"; return 1; }
     unzip -q "$tmpdir/Meslo.zip" -d "$tmpdir/meslo_tmp" \
-        || { ui_warn "Meslo Nerd Font 압축 해제 실패"; return 1; }
+        || { ui_warn "$(msg "Meslo Nerd Font unzip failed" "Meslo Nerd Font 압축 해제 실패")"; return 1; }
     mv "$tmpdir/meslo_tmp/"*.ttf "$HOME/.fonts/" 2>/dev/null || true
 )
 
@@ -391,7 +391,7 @@ _migrate_remove_actions_plugin() {
     # also preserves the original panel references.
     local tmp
     tmp=$(mktemp "${xml}.tmp.XXXXXX") || {
-        ui_warn "xfce4-panel 마이그레이션 임시 파일 생성 실패 — 건너뜁니다."
+        ui_warn "$(msg "Failed to create xfce4-panel migration temp file — skipping." "xfce4-panel 마이그레이션 임시 파일 생성 실패 — 건너뜁니다.")"
         return 0
     }
     awk '
@@ -429,7 +429,7 @@ _migrate_remove_actions_plugin() {
         }
     ' "$xml" "$xml" > "$tmp" && mv "$tmp" "$xml" || {
         rm -f "$tmp"
-        ui_warn "xfce4-panel actions 플러그인 제거 마이그레이션 실패 — 건너뜁니다."
+        ui_warn "$(msg "xfce4-panel actions plugin removal migration failed — skipping." "xfce4-panel actions 플러그인 제거 마이그레이션 실패 — 건너뜁니다.")"
         return 0
     }
 }

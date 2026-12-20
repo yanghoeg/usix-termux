@@ -28,23 +28,23 @@ setup_korean_locale_native() {
     local locale_zip="${KOREAN_LOCALE_ZIP:-}"
 
     if [ -z "$locale_zip" ] || [ ! -f "$locale_zip" ]; then
-        ui_error "KOREAN_LOCALE_ZIP에 한글 번역 카탈로그 ZIP 경로를 지정하세요."
+        ui_error "$(msg "Set KOREAN_LOCALE_ZIP to the path of the Korean translation catalog ZIP." "KOREAN_LOCALE_ZIP에 한글 번역 카탈로그 ZIP 경로를 지정하세요.")"
         return 1
     fi
 
-    ui_info "한글 로케일 — glibc .mo 카탈로그 배치"
+    ui_info "$(msg "Korean locale — deploying glibc .mo catalogs" "한글 로케일 — glibc .mo 카탈로그 배치")"
     _deploy_locale_catalogs "$locale_zip" || return 1
 
-    ui_info "한글 로케일 — force_gettext.so 빌드"
+    ui_info "$(msg "Korean locale — building force_gettext.so" "한글 로케일 — force_gettext.so 빌드")"
     _build_force_gettext || return 1
 
-    ui_info "한글 로케일 — startxfce4-ko 래퍼 생성"
+    ui_info "$(msg "Korean locale — creating the startxfce4-ko wrapper" "한글 로케일 — startxfce4-ko 래퍼 생성")"
     _install_startxfce4_ko_wrapper || return 1
 
-    ui_info "한글 로케일 — RC 파일에 환경변수 영구 등록"
+    ui_info "$(msg "Korean locale — adding environment variables to RC files" "한글 로케일 — RC 파일에 환경변수 영구 등록")"
     setup_korean_rc || return 1
 
-    ui_info "한글 로케일 — DBus 환경 전파 autostart 등록"
+    ui_info "$(msg "Korean locale — registering the DBus environment propagation autostart entry" "한글 로케일 — DBus 환경 전파 autostart 등록")"
     _install_dbus_propagate_autostart
 }
 
@@ -70,12 +70,12 @@ _deploy_locale_catalogs() {
     local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/locale_ko.XXXXXX") || return 1
     if ! unzip -q "$zip" -d "$tmp"; then
         rm -rf "$tmp"
-        ui_error "한글 로케일 카탈로그 압축 해제 실패"
+        ui_error "$(msg "Failed to extract the Korean locale catalogs" "한글 로케일 카탈로그 압축 해제 실패")"
         return 1
     fi
     if ! find "$tmp/ko/LC_MESSAGES" -maxdepth 1 -type f -name '*.mo' -print -quit 2>/dev/null | grep -q .; then
         rm -rf "$tmp"
-        ui_error "ZIP에 ko/LC_MESSAGES/*.mo 한글 카탈로그가 없습니다."
+        ui_error "$(msg "The ZIP has no Korean catalogs in ko/LC_MESSAGES/*.mo." "ZIP에 ko/LC_MESSAGES/*.mo 한글 카탈로그가 없습니다.")"
         return 1
     fi
 
@@ -87,7 +87,7 @@ _deploy_locale_catalogs() {
     if { [ -d "$dest" ] && ! cp -a "$dest"/. "$stage"/; } ||
        ! cp -a "$tmp"/. "$stage"/; then
         rm -rf "$stage" "$tmp"
-        ui_error "한글 로케일 카탈로그 배치 실패 — 기존 카탈로그를 보존합니다."
+        ui_error "$(msg "Failed to deploy the Korean locale catalogs — keeping the existing catalogs." "한글 로케일 카탈로그 배치 실패 — 기존 카탈로그를 보존합니다.")"
         return 1
     fi
     if [ -d "$dest" ]; then
@@ -113,12 +113,12 @@ _deploy_locale_catalogs() {
     # the completed stage fails; an older permanent backup remains untouched.
     if ! mv -T "$stage" "$dest"; then
         if [ -n "$previous" ] && ! mv -T "$previous" "$dest"; then
-            ui_error "한글 카탈로그 복원 실패 — 기존 카탈로그 백업: $previous"
+            ui_error "$(msg "Failed to restore the Korean catalogs — backup of the existing catalogs: $previous" "한글 카탈로그 복원 실패 — 기존 카탈로그 백업: $previous")"
             rm -rf "$stage" "$tmp"
             return 1
         fi
         rm -rf "$stage" "$tmp"
-        ui_error "한글 로케일 카탈로그 배치 실패 — 기존 카탈로그를 복원했습니다."
+        ui_error "$(msg "Failed to deploy the Korean locale catalogs — restored the existing catalogs." "한글 로케일 카탈로그 배치 실패 — 기존 카탈로그를 복원했습니다.")"
         return 1
     fi
     [ -z "$previous" ] || [ "$keep_previous" = true ] || rm -rf "$previous"
@@ -133,7 +133,7 @@ _build_force_gettext() {
     local source_hash
 
     if [ ! -f "$src" ]; then
-        ui_error "force_gettext.c를 찾을 수 없습니다: $src"
+        ui_error "$(msg "force_gettext.c not found: $src" "force_gettext.c를 찾을 수 없습니다: $src")"
         return 1
     fi
     source_hash=$(sha256sum "$src") || return 1
@@ -151,7 +151,7 @@ _build_force_gettext() {
     built=$(mktemp "${dst}.XXXXXX") || return 1
     clang -shared -fPIC -O2 -o "$built" "$src" -ldl || {
         rm -f "$built"
-        ui_error "force_gettext.so 빌드 실패"
+        ui_error "$(msg "Failed to build force_gettext.so" "force_gettext.so 빌드 실패")"
         return 1
     }
     [ -s "$built" ] || { rm -f "$built"; return 1; }

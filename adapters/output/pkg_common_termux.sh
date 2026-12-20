@@ -13,6 +13,61 @@
 # 건너뛴다 — sources.list에 미러가 없으면 `pkg`가 알아서 정상 선택 로직으로 fallback.
 export TERMUX_PKG_NO_MIRROR_SELECT=1
 
+# 멈춘 미러가 설치를 무한정 붙잡지 않도록 다운로드는 재시도·타임아웃하고,
+# 다른 세션의 apt/dpkg가 잠금을 쥐고 있으면 바로 실패하지 않고 기다린다.
+PKG_APT_OPTS=(
+    -o Acquire::Retries=3
+    -o Acquire::http::Timeout=30
+    -o Acquire::https::Timeout=30
+    -o DPkg::Lock::Timeout=300
+)
+
+# 긴 명령의 진행 표시. install.sh가 터미널에서 실행될 때만 INSTALL_PROGRESS=true와
+# TERMUX_XFCE_INSTALL_LOG를 설정한다. 그 밖(테스트, App Installer)에서는 그대로 실행한다.
+# 명령 출력은 설치 로그에만 쌓고, 터미널에는 경과 시간과 마지막 출력 줄 한 줄을 갱신한다.
+# 5분 동안 출력이 없으면 한 번 경고하고, 실패하면 마지막 20줄을 보여 준다.
+# _PKG_PROGRESS_TTY·_PKG_PROGRESS_STALL은 테스트용 주입점이다.
+_pkg_progress_run() {
+    local log="${TERMUX_XFCE_INSTALL_LOG:-}" tty="${_PKG_PROGRESS_TTY:-/dev/tty}"
+    local stall="${_PKG_PROGRESS_STALL:-300}"
+    if [ "${INSTALL_PROGRESS:-false}" != true ] || [ -z "$log" ] ||
+       ! { : >>"$tty"; } 2>/dev/null; then
+        "$@"
+        return
+    fi
+    local out pid rc=0 start size last_size=-1 last_change elapsed line warned=false
+    out=$(mktemp "${TMPDIR:-$PREFIX/tmp}/pkg-progress.XXXXXX") || { "$@"; return; }
+    "$@" >"$out" 2>&1 &
+    pid=$!
+    start=$SECONDS
+    last_change=$SECONDS
+    while kill -0 "$pid" 2>/dev/null; do
+        size=$(wc -c <"$out" 2>/dev/null) || size=0
+        if [ "$size" != "$last_size" ]; then
+            last_size=$size
+            last_change=$SECONDS
+        fi
+        elapsed=$((SECONDS - start))
+        line=$(tail -c 400 "$out" 2>/dev/null | tr '\r' '\n' |
+            sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c 1-60)
+        printf '\r\033[K    [%d:%02d] %s' $((elapsed / 60)) $((elapsed % 60)) "$line" >"$tty"
+        if [ "$warned" = false ] && [ $((SECONDS - last_change)) -ge "$stall" ]; then
+            warned=true
+            printf '\r\033[K' >"$tty"
+            ui_warn "$(msg "No output for 5 minutes. Check the network and keep Termux in the foreground; if it never moves, press Ctrl+C and rerun — installed packages are skipped." "5분 동안 출력이 없습니다. 네트워크를 확인하고 Termux를 화면에 띄워 두세요. 계속 멈춰 있으면 Ctrl+C 후 다시 실행하세요 — 설치된 패키지는 건너뜁니다.")"
+        fi
+        sleep 1
+    done
+    wait "$pid" || rc=$?
+    printf '\r\033[K' >"$tty"
+    cat "$out" >>"$log" 2>/dev/null || true
+    if [ "$rc" -ne 0 ]; then
+        tail -n 20 "$out" >&2
+    fi
+    rm -f "$out"
+    return "$rc"
+}
+
 pkg_update() {
     # 일부 미러 fetch 실패(exit 100)는 캐시된 인덱스로 계속 진행 가능 — 관대 처리.
     # Why: tur.kcubeterm.com 등 외부 미러 동기화 지연이 전체 설치를 중단시키는 일을 방지.
@@ -22,7 +77,7 @@ pkg_update() {
         pipefail_was_enabled=true
     fi
     set +o pipefail
-    pkg update -y -o Dpkg::Options::="--force-confold" 2>&1 | tee "$tmplog"
+    pkg update -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" 2>&1 | tee "$tmplog"
     exit_code=${PIPESTATUS[0]}
     if [ "$pipefail_was_enabled" = true ]; then
         set -o pipefail
@@ -30,7 +85,7 @@ pkg_update() {
     if [ $exit_code -ne 0 ]; then
         if grep -q "Some index files failed to download" "$tmplog" && \
            ! grep -qE "Could not get lock|Unable to lock|dpkg was interrupted" "$tmplog"; then
-            echo "[WARN] pkg_update: 일부 미러 동기화 실패 — 캐시된 인덱스로 계속 진행" >&2
+            echo "[WARN] pkg_update: $(msg "some mirrors failed to sync — continuing with cached indexes" "일부 미러 동기화 실패 — 캐시된 인덱스로 계속 진행")" >&2
             rm -f "$tmplog"
             return 0
         fi
@@ -40,11 +95,11 @@ pkg_update() {
 }
 
 pkg_upgrade() {
-    pkg upgrade -y -o Dpkg::Options::="--force-confold"
+    _pkg_progress_run pkg upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
 }
 
 pkg_install() {
-    pkg install -y -o Dpkg::Options::="--force-confold" "$@"
+    _pkg_progress_run pkg install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
 }
 
 pkg_remove() {
@@ -80,7 +135,7 @@ pkg_install_deb_url() {
         actual_sha256=$(sha256sum "$deb") || { rm -rf "$work"; return 1; }
         actual_sha256=${actual_sha256%% *}
         if [ "$actual_sha256" != "$expected_sha256" ]; then
-            echo "[ERROR] $(basename "$deb") sha256 불일치 (기대: ${expected_sha256}, 실제: ${actual_sha256}) — 설치 중단" >&2
+            echo "[ERROR] $(basename "$deb") $(msg "sha256 mismatch (expected: ${expected_sha256}, actual: ${actual_sha256}) — installation stopped" "sha256 불일치 (기대: ${expected_sha256}, 실제: ${actual_sha256}) — 설치 중단")" >&2
             rm -rf "$work"
             return 1
         fi
@@ -106,7 +161,7 @@ pkg_install_deb_url() {
     expected=$(printf 'ok installed\t%s\t%s' "$version" "$architecture")
     installed=$(dpkg-query -W -f='${Status}\t${Version}\t${Architecture}' "$package" 2>/dev/null) || installed=""
     if [ "${installed#* }" != "$expected" ]; then
-        echo "[ERROR] ${package} ${version} (${architecture}) 설치 상태 확인 실패" >&2
+        echo "[ERROR] ${package} ${version} (${architecture}) $(msg "install state check failed" "설치 상태 확인 실패")" >&2
         rm -rf "$work"
         return 1
     fi

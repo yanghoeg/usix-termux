@@ -15,21 +15,21 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pkg_common_proot.sh"
 # -----------------------------------------------------------------------------
 
 proot_pkg_install() {
-    proot_exec sudo apt install -y -o Dpkg::Options::="--force-confold" "$@"
+    _pkg_progress_run proot_exec sudo apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
 }
 
 proot_pkg_install_root() {
-    proot_exec_root apt install -y -o Dpkg::Options::="--force-confold" "$@"
+    _pkg_progress_run proot_exec_root apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
 }
 
 proot_pkg_update() {
-    proot_exec sudo apt update
-    proot_exec sudo apt upgrade -y -o Dpkg::Options::="--force-confold"
+    _pkg_progress_run proot_exec sudo apt update "${PKG_APT_OPTS[@]}"
+    _pkg_progress_run proot_exec sudo apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
 }
 
 proot_pkg_update_root() {
-    proot_exec_root apt update
-    proot_exec_root apt upgrade -y -o Dpkg::Options::="--force-confold"
+    _pkg_progress_run proot_exec_root apt update "${PKG_APT_OPTS[@]}"
+    _pkg_progress_run proot_exec_root apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
 }
 
 proot_pkg_remove() {
