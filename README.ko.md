@@ -7,6 +7,10 @@
 [![Android](https://img.shields.io/badge/Android-Termux-3DDC84?logo=android)](https://termux.dev)
 [![Arch](https://img.shields.io/badge/Arch-aarch64-0070C0)](https://github.com/yanghoeg/usix-termux)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+[![shellcheck](https://github.com/yanghoeg/usix-termux/actions/workflows/shellcheck.yml/badge.svg)](https://github.com/yanghoeg/usix-termux/actions/workflows/shellcheck.yml)
+
+**스냅드래곤(Adreno) 안드로이드 폰을 GPU 가속되는 리눅스 워크스테이션으로 —
+Termux 네이티브 XFCE에, 필요하면 GPU 드라이버를 갖춘 Ubuntu·Arch 컨테이너까지 (Ubuntu에서 확인).**
 
 <img src="assets/desktop.png" alt="Galaxy Fold6에서 실행 중인 Termux XFCE 데스크탑" width="720">
 
@@ -14,35 +18,112 @@
 
 ---
 
-Android 기기의 Termux에서 **XFCE 데스크탑 환경**을 자동 설치하는 Bash 스크립트입니다.  
+Android 기기의 Termux에 **XFCE 데스크탑 환경**을 자동 설치하는 Bash 설치기입니다. root가 필요 없습니다.
 [phoenixbyrd/Termux_XFCE](https://github.com/phoenixbyrd/Termux_XFCE) 에서 파생되었습니다.
 
-**테스트 기기**: Galaxy Fold6 (Adreno 750, SD 8 Gen3), Galaxy Tab S9 Ultra (Adreno 740, SD 8 Gen2)
+## 빠른 시작
+
+**1. Termux 설치** — Google Play가 아닌 [GitHub 또는 F-Droid](https://github.com/termux/termux-app#installation)
+빌드를 설치하세요. Termux:X11은 설치기가 직접 내려받습니다(GitHub판 Termux에서는 Termux:API·Float·
+Widget·Boot도 내려받고, F-Droid판에서는 해당 F-Droid 페이지를 엽니다). Android 설치 화면에서 각 APK를
+확인만 하면 됩니다. GitHub판 Termux에서는 데스크탑을 보는 동안에도 큰 CPU 코어를 쓰는 Termux:X11 빌드를
+고릅니다([자세히](#ptrace-없는-런타임과-host-info-bridge)).
+
+**2. Termux에서 설치기 실행** — 배포판, proot 사용자 이름, 디스플레이 백엔드를 물으면 답하세요.
+
+```bash
+curl -sL https://raw.githubusercontent.com/yanghoeg/usix-termux/main/install.sh | bash
+```
+
+**3. 데스크탑 시작**
+
+```bash
+startXFCE
+```
+
+`startXFCE`가 Termux:X11 앱을 열고 데스크탑을 띄웁니다. GPU 가속은 설치 후 `app-installer`에서
+`gpu_native`(컨테이너 앱은 `gpu_proot`도)를 설치하세요. [GPU 가속](#gpu-가속)을 참고하세요.
+
+문제가 생기면 [문제 해결](#문제-해결)을 보세요. 설치기 전체 출력은 `~/termux-xfce-install.log`에 남습니다.
+
+## 내 기기에서 될까요?
+
+- **arm64(`aarch64`) Android**가 주 대상입니다. 다른 아키텍처에서는 설치기가 경고만 하며 테스트하지 않았습니다.
+- **퀄컴 스냅드래곤(Adreno GPU)** 은 하드웨어 가속을 씁니다. 네이티브 데스크탑은 Zink + Turnip,
+  컨테이너 안은 Turnip·Freedreno KGSL 드라이버입니다.
+- **그 밖의 GPU**(Mali, Xclipse 등)는 소프트웨어 렌더링으로 데스크탑을 실행합니다. Adreno GPU를 찾지
+  못하면 `startXFCE`가 자동으로 전환합니다.
+- 실험적인 Wayland 백엔드는 Adreno/KGSL이 필요합니다.
+
+설치 전에 Termux에서 GPU를 확인할 수 있습니다.
+
+```bash
+cat /sys/class/kgsl/kgsl-3d0/gpu_model   # 예: Adreno750v2, 출력이 없으면 Adreno/KGSL 없음
+```
+
+### 테스트한 기기
+
+| 기기 | SoC | GPU |
+|---|---|---|
+| Galaxy Z Fold6 (SM-F956N) | Snapdragon 8 Gen 3 | Adreno 750 |
+| Galaxy Tab S9 Ultra | Snapdragon 8 Gen 2 | Adreno 740 |
+
+**다른 기기에서 돌려 보셨나요?** [기기 제보](https://github.com/yanghoeg/usix-termux/issues/new?template=device_report.yml)를
+남겨 주세요. 짧은 제보도 다음 사람에게 큰 도움이 됩니다.
+
+## 무엇이 다른가요?
+
+| | **usix-termux** | 일반적인 proot 데스크탑 구성 | 네이티브 전용 설치기 |
+|---|---|---|---|
+| 데스크탑 실행 위치 | Termux 네이티브 XFCE, Ubuntu/Arch 컨테이너는 선택 | proot 안의 배포판 | Termux 네이티브 패키지 |
+| 화면 출력 | Termux:X11 | 주로 VNC | Termux:X11 |
+| 데스크탑 GPU | Adreno에서 Zink + Turnip, 없으면 소프트웨어 렌더링 | 주로 소프트웨어 렌더링 | 주로 Adreno에서 Zink + Turnip |
+| Ubuntu/Arch 컨테이너 안 GPU | KGSL Turnip(Vulkan) + Zink, Ubuntu는 Freedreno KGSL OpenGL(Zink의 약 10배, [벤치마크](#벤치마크)). 실기기 확인은 Ubuntu만, Arch는 미검증 | 주로 소프트웨어 렌더링 | 컨테이너 없음 또는 소프트웨어 렌더링 |
+| 컨테이너 런타임 | proot-distro 또는 ptrace 없는 [chroot-ng](#ptrace-없는-런타임과-host-info-bridge) | proot | — |
+| 추가 앱 | [App Installer](#app-installer): 버전 고정·SHA-256 검증 다운로드 — Claude Code, Codex CLI, Antigravity CLI, llama.cpp, Wine(Box64 또는 Hangover), LibreOffice, VS Code 등 | 직접 설치 | 경우에 따라 다름 |
+| htop / btop | [Host Info Bridge](#ptrace-없는-런타임과-host-info-bridge)가 Android이 막은 CPU·네트워크 정보를 공급 | 주로 고정값이거나 비어 있음 | 주로 CPU·네트워크 정보가 비어 있음 |
+| 한글 | 입력기(fcitx5 / nimf)와 UI 한글화 | 경우에 따라 다름 | 경우에 따라 다름 |
+
+## 벤치마크
+
+Galaxy Z Fold6(SM-F956N, Adreno 750)에서 잰 값입니다.
+
+**Ubuntu 컨테이너의 OpenGL** — glmark2, Termux:X11 화면 출력(높을수록 좋음)
+
+| OpenGL 드라이버 | glmark2 |
+|---|---|
+| Freedreno KGSL (`gpu_proot`, 고정된 lfdevs Mesa) | 1251–1300 |
+| Turnip 위의 Zink | 110 |
+
+**컨테이너 런타임** (시간은 낮을수록, vkmark는 높을수록 좋음)
+
+| 측정 | proot-distro | chroot-ng | 네이티브 |
+|---|---|---|---|
+| `prun true` | 0.6–0.9초 | 0.15초 | — |
+| `find /usr` (Ubuntu) | 4–15초 | 0.6초 | — |
+| vkmark (headless, xMeM 패치 Turnip) | 501 | 4252 | 4004 |
+
+vkmark는 화면 없이(headless) 잰 값입니다. 이 기기의 Termux:X11에서는 패치 Turnip이 X11 스왑체인을
+만들지 못해 Vulkan 화면 출력은 Turnip 24.2.6을 씁니다([남은 한계](#ptrace-없는-런타임과-host-info-bridge)).
+Termux:X11 sharedUid 판을 쓰면 컨테이너 sysbench 8스레드가 4809→19576 events/s로 올라갑니다.
 
 ## 특징
 
 - **Termux native 우선** — XFCE와 Firefox는 Termux에서 실행하고 Ubuntu / Arch proot는 필요에 따라 추가
 - **proot 선택 가능** — Ubuntu / Arch Linux / 없음
-- **헥사고날 아키텍처** — distro 추상화로 Ubuntu·Arch 공통 코드 유지
 - **재실행 지원** — 설치된 패키지는 가능한 한 건너뛰고 관리 대상 런처와 설정은 갱신
 - **선택적 GPU 가속** — App Installer로 드라이버를 설치하면 X11 런처가 Zink + Turnip 사용 여부를 판단하고 소프트웨어 렌더링으로 폴백
 - **ptrace 없는 컨테이너 실행(선택)** — chroot-ng 런타임과 Android Host Info Bridge. 미코(meeco.kr) 흡혈귀왕님의 glibc rootfs 런타임 구성을 참고해 구현([아래](#ptrace-없는-런타임과-host-info-bridge))
 - **Termux API 연동** — Android 클립보드 동기화, 배터리 모니터, 밝기/볼륨 조절
 - **zsh + Powerlevel10k** — 기본 쉘로 설정, 자동완성·구문강조 포함
+- **영어·한국어 설치기** — 시스템 언어를 따르며 `--lang en|ko`로 지정 가능
 
 ## 설치
 
 **Android Termux**에서 실행하며 ARM64(`aarch64`)를 주 대상으로 합니다. 옵션 없이
 실행하면 배포판, 필요한 경우 proot 사용자 이름, 디스플레이 백엔드를 묻습니다.
-기본 백엔드는 Termux:X11 + XFCE입니다.
-
-> **Android 17 / One UI 9:** Termux와 애드온 APK(Termux:X11, Termux:Boot)는 오래된 SDK를
-> 대상으로 해서 One UI 9에서 설치가 거부될 수 있습니다. 이미 설치된 앱은 그대로 동작합니다.
-> 설치가 거부되면 개발자 옵션의 앱 호환성 정책을 끄고 앱을 허용하세요.
-> [termux-app#5297](https://github.com/termux/termux-app/issues/5297)에서는 `2026090201`,
-> `2026010720`을 보고했습니다. GitHub 또는 F-Droid 빌드를 쓰세요. Google Play 빌드는 새 SDK를
-> 대상으로 해서 Android 17의 로컬 네트워크 권한 때문에 SSH 같은 LAN 접속이 막힙니다
-> ([termux-app#5165](https://github.com/termux/termux-app/issues/5165)).
+기본 백엔드는 Termux:X11 + XFCE입니다. Android 17 / One UI 9에서 Termux APK 설치가
+거부되면 [문제 해결](#문제-해결)을 보세요.
 
 ```bash
 # 저장소를 자동으로 clone한 뒤 대화형 설치 시작
@@ -69,6 +150,7 @@ bash install.sh --distro archlinux --user desktop
 bash install.sh --no-proot
 bash install.sh --distro archlinux --user desktop --proot-only
 bash install.sh --distro ubuntu --user desktop --no-conky
+bash install.sh --distro ubuntu --user desktop --lang ko
 
 # 같은 옵션을 환경변수로 지정
 DISTRO=ubuntu USERNAME=desktop bash install.sh
@@ -82,6 +164,7 @@ DISTRO=ubuntu USERNAME=desktop bash install.sh
 | `--proot-only` | `PROOT_ONLY=true` | native 데스크탑을 다시 설치하지 않고 proot만 구성 |
 | `--no-conky` | `SKIP_CONKY=true` | 배터리 절약을 위해 Conky 자동시작 끄기 |
 | `--display` | `DISPLAY_SERVER=x11` 또는 `wayland` | `x11`: XFCE, `wayland`: 실험적 KDE Plasma |
+| `--lang` | `INSTALL_LANG=en` 또는 `ko` | 설치기 메시지 언어 (기본: 자동 감지, 아래 참고) |
 | — | `PROOT_SHELL=bash` 또는 `zsh` | proot 대화형 셸. 새 설정의 기본값은 `bash`이며 `zsh` 선택 전에는 컨테이너 안에 해당 셸 설치 필요 |
 | `--help`, `-h` | — | 도움말 |
 
@@ -89,6 +172,17 @@ CLI 옵션은 대응하는 환경변수보다 우선합니다. 배포판이나 �
 추가 입력을 물을 수 있으므로 플래그를 썼다고 항상 무인 실행이 되는 것은 아닙니다.
 사용자 이름은 `[a-z_][a-z0-9_-]{0,31}` 형식이어야 합니다. `--no-proot`는
 `--proot-only`, `--distro`, `--user`와 함께 쓸 수 없습니다.
+
+**언어.** `--lang`이나 `INSTALL_LANG`이 없으면 `LC_ALL`/`LC_MESSAGES`/`LANG`이 `ko`로
+시작하거나 Android 시스템 언어(`getprop persist.sys.locale`, 없으면 `ro.product.locale`)가
+한국어일 때 한국어를, 그 밖에는 영어를 씁니다. `install.sh`가 출력하는 메시지와 질문, `--help`가
+대상입니다. App Installer와 설치 후 생성되는 실행 명령(`startXFCE` 대화상자, `prun` 오류 등)은
+아직 한국어로만 나옵니다.
+
+**로그와 진행 표시.** `install.sh`를 실행할 때마다 전체 출력을 `~/termux-xfce-install.log`에
+기록하며, 이전 실행의 로그는 덮어씁니다. 패키지마다 설치 중 경과 시간을 보여 주고, 5분 동안
+출력이 없으면 경고합니다. Termux apt 호출은 일시적인 다운로드 실패를 재시도하고 멈춘 미러에서는
+시간 제한으로 끝냅니다.
 
 설정은 `~/.config/termux-xfce/config`에 권한 600으로 저장합니다. `--proot-only`는
 기존 디스플레이 설정을 유지하고 새로 구성한 배포판·사용자를 `prun`과 App Installer의
@@ -153,7 +247,7 @@ proot 앱에는 `gpu_proot`를 따로 설치합니다. 배포판 Turnip은 데�
 Zink를 활성화합니다. Termux의 Bionic ICD를 컨테이너에서 공유하지 않습니다.
 Ubuntu 24.04·25.10·26.04에서는 [lfdevs](https://github.com/lfdevs/mesa-for-android-container)
 Mesa 빌드(버전·SHA-256 고정)도 배포판 Mesa 파일을 건드리지 않고 `/opt/termux-xfce-mesa`에 넣습니다.
-그리고 OpenGL을 Zink 대신 Freedreno KGSL 드라이버로 돌립니다. 화면 출력 OpenGL이 약 10배 빨라집니다.
+그리고 OpenGL을 Zink 대신 Freedreno KGSL 드라이버로 돌립니다. 화면 출력 OpenGL이 약 10배 빨라집니다([벤치마크](#벤치마크)).
 화면 없는 EGL 확인에서 Freedreno 렌더러가 잡힐 때만 켜고, 아니면 OpenGL은 Zink로 남습니다. `gpu_proot`를 제거하면
 기존 기본 설치기가 남긴 GPU 설정도 함께 해제됩니다. 변경 후 실행 중인 앱을 다시 시작하세요.
 
@@ -180,13 +274,7 @@ Wayland는 별도의 Anland/KWin 런타임을 사용합니다. 자세한 내용�
 | GPU | `gpu_proot`가 KGSL Turnip(Vulkan)과 Freedreno KGSL(OpenGL, Ubuntu)을 넣습니다([GPU 가속](#gpu-가속)). |
 | 큰 CPU 코어 | GitHub판 Termux에는 Termux:X11 sharedUid 판을 설치합니다(일반판이 이미 있으면 제거 후 설치하도록 안내). X11 화면을 보는 동안에도 Samsung OneUI가 Termux 쪽 앱을 작은 코어로 묶지 않습니다([termux-x11#1022](https://github.com/termux/termux-x11/issues/1022)). 실측: XFCE 프로세스가 `/moderate`(코어 4개)에서 `/top-app`(8개 전부)로 바뀌고, 컨테이너 sysbench 8스레드가 4809→19576 events/s(약 4.1배) |
 
-Galaxy Z Fold6(SM-F956N)에서 잰 값은 다음과 같습니다.
-
-| 측정 | proot-distro | chroot-ng | 네이티브 |
-|---|---|---|---|
-| `prun true` | 0.6–0.9초 | 0.15초 | — |
-| `find /usr` (Ubuntu) | 4–15초 | 0.6초 | — |
-| vkmark (headless, xMeM 패치 Turnip) | 501 | 4252 | 4004 |
+런타임 측정값(`prun true`, `find /usr`, vkmark)은 [벤치마크](#벤치마크)에 있습니다.
 
 남은 한계도 있습니다.
 - 이 기기의 Termux:X11에서는 xMeM 패치 Turnip의 X11 스왑체인 생성이 실패합니다(네이티브 Termux Turnip도 같음). 그래서 Vulkan 화면 출력은 Turnip 24.2.6을 쓰고, vkcube는 실행되지 않습니다.
@@ -384,6 +472,120 @@ sv up sshd          # 지금 바로 시작
 
 > Android 제약상 Termux:Boot APK는 **설치 후 최소 한 번 앱을 열어야** 활성화됩니다.
 
+## Android 시스템 최적화
+
+### 팬텀 프로세스 수 제한 조정 (Android 12+)
+
+Android 12 이상에서는 백그라운드 프로세스 제한으로 세션이 종료될 수 있습니다.
+아래 명령은 팬텀 프로세스 수 한도를 늘리며 모든 프로세스 종료 정책을 끄지는 않습니다.
+적용 여부는 Android 버전과 제조사에 따라 다릅니다.
+[Termux의 Android 12 관련 안내](https://github.com/termux/termux-app#termux-application)를
+확인하고 ADB로 실행하세요. PC에서 연결해도 되고 [폰 자체에서](#pc-없이-폰에서-adb-쓰기) 실행해도 됩니다.
+
+```bash
+adb shell "/system/bin/device_config put activity_manager max_phantom_processes 2147483647"
+```
+
+### 앱 메모리 한도 (Android 17+)
+
+Android 17은 기기 전체 RAM에 따라 앱마다 메모리 한도를 둡니다. Termux는 XFCE, proot 등을
+한 앱 안에서 실행하므로 무거운 세션이 이 한도 때문에 종료될 수 있습니다. 이때 종료 사유에
+`MemoryLimiter:AnonSwap`이 남습니다. ADB(PC 또는 폰 자체)로 한도를 확인하고 Termux를 제외하세요.
+명령은 [Android 17 문서](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)를
+따른 것이며 여기서는 시험하지 않았습니다. UID는 Termux에서 `id -u`로 확인합니다.
+
+```bash
+adb shell am memory-limiter status
+adb shell am memory-limiter ignore <termux-uid>
+```
+
+### PC 없이 폰에서 ADB 쓰기
+
+Android 11 이상에서는 무선 디버깅으로 Termux가 자기 폰에 `adb`를 연결할 수 있어, 위 명령에
+컴퓨터가 필요 없습니다.
+
+```bash
+pkg install android-tools
+```
+
+1. 폰을 Wi-Fi에 연결하고 **개발자 옵션 → 무선 디버깅**을 켭니다.
+2. **페어링 코드로 기기 페어링**을 누릅니다. 화면 분할이나 팝업 창으로 코드와 Termux를 함께 띄우세요.
+3. 그 화면에 나온 포트로 Termux에서 실행합니다(페어링 포트는 무선 디버깅 화면의 연결 포트와 다릅니다).
+
+   ```bash
+   adb pair localhost:<페어링-포트> <코드>
+   adb connect localhost:<포트>
+   adb shell "/system/bin/device_config put activity_manager max_phantom_processes 2147483647"
+   ```
+
+### 배터리 최적화 해제
+
+**안드로이드 설정 → 앱 → Termux**와 선택한 디스플레이 앱(Termux:X11 또는 Anland)의
+배터리 설정을 **제한 없음**으로 지정하세요. 메뉴 이름은 기기에 따라 다릅니다.
+
+### Wakelock
+
+`startXFCE` 실행 시 `termux-wake-lock`이 자동 호출됩니다.
+
+---
+
+## 문제 해결
+
+**설치가 실패했거나 문제를 제보하고 싶을 때**
+마지막 실행의 전체 출력이 `~/termux-xfce-install.log`에 있습니다. 실행할 때마다 덮어쓰므로
+실패한 실행 직후에 [버그 제보](https://github.com/yanghoeg/usix-termux/issues/new?template=bug_report.yml)에
+첨부해 주세요.
+
+**설치기가 멈춘 것 같을 때**
+큰 패키지는 시간이 걸립니다. 패키지 옆 경과 시간이 계속 늘어나고, 5분 동안 출력이 없으면 경고가
+나옵니다. Termux를 앞에 띄워 두고, 그래도 움직이지 않으면 Ctrl+C로 끊고 설치기를 다시 실행하세요.
+이미 설치된 패키지는 건너뜁니다. `termux-change-repo`로 다른 미러를 고를 수 있습니다.
+
+**Termux, Termux:X11, Termux:Boot 설치가 거부될 때 (Android 17 / One UI 9)**
+이 APK들은 오래된 SDK를 대상으로 해서 One UI 9에서 설치가 거부될 수 있습니다. 이미 설치된 앱은
+그대로 동작합니다. 개발자 옵션의 앱 호환성 정책을 끄고 앱을 허용하세요.
+[termux-app#5297](https://github.com/termux/termux-app/issues/5297)에서는 `2026090201`,
+`2026010720`을 보고했습니다.
+
+**SSH 같은 LAN 접속이 막힐 때 (Android 17의 Google Play판 Termux)**
+Google Play 빌드는 새 SDK를 대상으로 해서 Android 17의 로컬 네트워크 권한 때문에 LAN 접속이
+막힙니다([termux-app#5165](https://github.com/termux/termux-app/issues/5165)). GitHub 또는 F-Droid
+빌드를 쓰세요.
+
+**Termux나 데스크탑이 백그라운드에서 종료될 때 (Android 12+)**
+[팬텀 프로세스 한도](#팬텀-프로세스-수-제한-조정-android-12)를 늘리고 Termux와 디스플레이 앱을
+[제한 없음](#배터리-최적화-해제)으로 설정하세요. Android 17에서 종료 사유에
+`MemoryLimiter:AnonSwap`이 있으면 [앱 메모리 한도](#앱-메모리-한도-android-17) 때문입니다.
+
+**데스크탑이 소프트웨어 렌더링으로 돌 때**
+App Installer에서 `gpu_native`를 설치하고 `startXFCE`로 다시 시작하세요. Adreno GPU가 없으면
+(`cat /sys/class/kgsl/kgsl-3d0/gpu_model` 출력이 없으면) 소프트웨어 렌더링이 정상입니다.
+Termux:X11에서 Zink가 스왑체인을 만들지 못하면 `startXFCE`가 경고를 출력하고 검은 화면 대신
+소프트웨어 렌더링으로 전환합니다. 데스크탑 터미널에서 `glxinfo -B`로 렌더러를 확인하세요.
+이 Termux:X11에서 vkcube는 실행되지 않습니다([남은 한계](#ptrace-없는-런타임과-host-info-bridge)).
+
+**Alt-Tab 후 마우스 클릭이나 방향키가 동작하지 않을 때 (Termux:X11)**
+Alt를 다시 눌러 보조키를 해제하거나 Android 제스처로 앱을 전환하세요. 이 증상을 다룬
+[#781](https://github.com/termux/termux-x11/issues/781)은
+[보조키 해제 수정](https://github.com/termux/termux-x11/pull/1025)이 병합되면서 닫혔습니다.
+미해결 업스트림 문제로 판단하기 전에 설치된 APK 버전을 확인하세요. Samsung DeX에서는
+Termux:X11 → Preferences → Keyboard → **Intercept system shortcuts** 설정도 확인하세요.
+
+**백스페이스가 한글 음절을 통째로 지우거나 붙여넣은 글이 깨질 때**
+둘 다 Termux:X11이 Android 키보드를 다루는 방식 때문입니다. nimf 설정과 Ctrl+V 우회 방법은
+[한글 로케일](#한글-로케일-옵션)을 보세요.
+
+**부팅 후 서비스가 시작되지 않을 때**
+Termux:Boot 앱을 설치 후 한 번 열어 주세요([부팅 시 자동 시작](#부팅-시-자동-시작)).
+
+**`app-installer` 서브모듈 오류가 나거나 `app-installer` 명령이 동작하지 않을 때**
+저장소 폴더에서 `git submodule update --init --recursive`를 실행하세요. 설치된 `app-installer`
+명령이 저장소 폴더를 참조하므로 폴더를 지우지 마세요.
+
+**Wayland에서 Plasma 팝업이 죽을 때**
+실험적 Wayland 백엔드의 알려진 문제입니다. [알려진 문제](docs/wayland-anland.md#known-blockers)를
+보고 기본 X11 백엔드를 쓰세요.
+
 ## 테스트
 
 usix-termux 저장소 폴더에서 실행합니다.
@@ -406,60 +608,10 @@ Wayland 런타임 검사는 mock 프로세스로 실제 supervisor를 실행하�
 [실기기 검증 체크리스트](app-installer/TEST_LOG.md)가 있습니다. 호스트 테스트 통과만으로
 Android 기기의 실제 설치, 그래픽, 입력, 오디오, 인증 동작까지 확인한 것은 아닙니다.
 
-## Android 시스템 최적화
-
-### 팬텀 프로세스 수 제한 조정 (Android 12+)
-
-Android 12 이상에서는 백그라운드 프로세스 제한으로 세션이 종료될 수 있습니다.
-아래 명령은 팬텀 프로세스 수 한도를 늘리며 모든 프로세스 종료 정책을 끄지는 않습니다.
-적용 여부는 Android 버전과 제조사에 따라 다릅니다.
-[Termux의 Android 12 관련 안내](https://github.com/termux/termux-app#termux-application)를
-확인하고 PC에서 ADB로 연결한 뒤 실행하세요.
-
-```bash
-adb shell "/system/bin/device_config put activity_manager max_phantom_processes 2147483647"
-```
-
-### 앱 메모리 한도 (Android 17+)
-
-Android 17은 기기 전체 RAM에 따라 앱마다 메모리 한도를 둡니다. Termux는 XFCE, proot 등을
-한 앱 안에서 실행하므로 무거운 세션이 이 한도 때문에 종료될 수 있습니다. 이때 종료 사유에
-`MemoryLimiter:AnonSwap`이 남습니다. PC에서 ADB로 연결한 뒤 한도를 확인하고 Termux를 제외하세요.
-명령은 [Android 17 문서](https://developer.android.com/about/versions/17/behavior-changes-all#app-memory-limits)를
-따른 것이며 여기서는 시험하지 않았습니다. UID는 Termux에서 `id -u`로 확인합니다.
-
-```bash
-adb shell am memory-limiter status
-adb shell am memory-limiter ignore <termux-uid>
-```
-
-### 배터리 최적화 해제
-
-**안드로이드 설정 → 앱 → Termux**와 선택한 디스플레이 앱(Termux:X11 또는 Anland)의
-배터리 설정을 **제한 없음**으로 지정하세요. 메뉴 이름은 기기에 따라 다릅니다.
-
-### Wakelock
-
-`startXFCE` 실행 시 `termux-wake-lock`이 자동 호출됩니다.
-
----
-
-## 알려진 문제
-
-### Termux:X11 — 앱 전환 후 보조키 고착
-
-Alt-Tab 후 마우스 클릭이나 방향키가 동작하지 않으면 Alt를 다시 눌러 보조키를 해제하거나
-Android 제스처로 앱을 전환하세요. 이 증상을 다룬
-[#781](https://github.com/termux/termux-x11/issues/781)은
-[보조키 해제 수정](https://github.com/termux/termux-x11/pull/1025)이 병합되면서 닫혔습니다.
-미해결 업스트림 문제로 판단하기 전에 설치된 APK 버전을 확인하세요.
-
-Samsung DeX에서는 Termux:X11 → Preferences → Keyboard → **Intercept system shortcuts**
-설정도 확인하세요.
-
----
-
 ## 파일 구조
+
+설치기는 **헥사고날(포트와 어댑터) 아키텍처**를 따릅니다. `install.sh`가 어댑터를 고르고,
+도메인 코드는 포트 함수만 호출합니다. distro 추상화로 Ubuntu·Arch 코드를 하나로 유지합니다.
 
 ```
 usix-termux/
@@ -496,4 +648,9 @@ checkout합니다.
 
 ## 기여
 
-버그 리포트·PR은 GitHub Issues / Pull Requests를 통해 환영합니다.
+버그 리포트·PR은 GitHub Issues / Pull Requests를 통해 환영합니다. 내 폰에서 어떻게 돌았는지는
+[기기 제보](https://github.com/yanghoeg/usix-termux/issues/new?template=device_report.yml) 양식으로,
+문제가 생기면 `~/termux-xfce-install.log`를 첨부해
+[버그 제보](https://github.com/yanghoeg/usix-termux/issues/new?template=bug_report.yml) 양식으로 알려 주세요.
+
+이 프로젝트가 도움이 됐다면 ⭐ 하나가 다른 사람이 찾는 데 도움이 됩니다.

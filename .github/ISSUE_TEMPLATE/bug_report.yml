@@ -1,0 +1,56 @@
+name: Bug report (버그 제보)
+description: Something failed during installation or use. (설치나 사용 중 문제가 생겼어요.)
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened (무슨 일이 있었나요)
+      description: Include the error message you saw. (보인 오류 메시지를 함께 적어 주세요.)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce (재현 방법)
+      placeholder: |
+        1. curl -sL https://raw.githubusercontent.com/yanghoeg/usix-termux/main/install.sh | bash
+        2. ...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Device model and Android version (기기 모델과 Android 버전)
+      placeholder: Galaxy Z Fold6 (SM-F956N), Android 17
+    validations:
+      required: true
+  - type: input
+    id: options
+    attributes:
+      label: Installer options used (사용한 설치 옵션)
+      placeholder: --distro ubuntu --user desktop --display x11
+    validations:
+      required: true
+  - type: dropdown
+    id: termux
+    attributes:
+      label: Termux build (Termux 배포처)
+      options:
+        - GitHub
+        - F-Droid
+        - Google Play
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Install log (설치 로그)
+      description: |
+        Attach ~/termux-xfce-install.log (drag the file here). Each installer run overwrites it, so attach it right after the failing run.
+        ~/termux-xfce-install.log를 첨부해 주세요(파일을 여기로 끌어 놓기). 설치기를 실행할 때마다 덮어쓰므로 실패한 실행 직후에 첨부해 주세요.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Anything else (기타)

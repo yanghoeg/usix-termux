@@ -1,0 +1,90 @@
+name: Device report (기기 제보)
+description: Tell us how usix-termux runs on your device. (내 기기에서 동작한 결과를 알려 주세요.)
+title: "[Device] "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Reports from devices we have not tested help the next person most. A short report is fine.
+        아직 테스트하지 않은 기기의 제보가 가장 도움이 됩니다. 짧게 적어도 됩니다.
+
+        Run these in Termux and paste the output below (Termux에서 실행한 결과를 붙여 넣어 주세요):
+        ```bash
+        getprop ro.product.model
+        getprop ro.build.version.release
+        getprop ro.soc.model
+        cat /sys/class/kgsl/kgsl-3d0/gpu_model
+        ```
+  - type: input
+    id: device
+    attributes:
+      label: Device model (기기 모델)
+      placeholder: Galaxy Z Fold6 (SM-F956N)
+    validations:
+      required: true
+  - type: input
+    id: android
+    attributes:
+      label: Android / One UI version (Android·One UI 버전)
+      placeholder: Android 17 / One UI 9
+    validations:
+      required: true
+  - type: input
+    id: soc
+    attributes:
+      label: SoC (getprop ro.soc.model)
+      placeholder: SM8650
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU (cat /sys/class/kgsl/kgsl-3d0/gpu_model)
+      description: Leave "none" if the command prints nothing or fails. (출력이 없거나 실패하면 "none")
+      placeholder: Adreno750v2
+    validations:
+      required: true
+  - type: dropdown
+    id: termux
+    attributes:
+      label: Termux build (Termux 배포처)
+      options:
+        - GitHub
+        - F-Droid
+        - Google Play
+    validations:
+      required: true
+  - type: dropdown
+    id: distro
+    attributes:
+      label: proot distro (proot 배포판)
+      options:
+        - none (--no-proot)
+        - ubuntu
+        - archlinux
+    validations:
+      required: true
+  - type: dropdown
+    id: display
+    attributes:
+      label: Display backend (디스플레이 백엔드)
+      options:
+        - x11 (XFCE)
+        - wayland (KDE Plasma)
+    validations:
+      required: true
+  - type: textarea
+    id: works
+    attributes:
+      label: What works (잘 되는 것)
+      placeholder: XFCE starts, gpu_native installed, glxinfo -B shows zink ...
+    validations:
+      required: true
+  - type: textarea
+    id: broken
+    attributes:
+      label: What does not work (안 되는 것)
+      description: Attach ~/termux-xfce-install.log if installation failed. (설치가 실패했다면 ~/termux-xfce-install.log를 첨부해 주세요.)
+  - type: textarea
+    id: bench
+    attributes:
+      label: Benchmarks (optional) (벤치마크, 선택)
+      description: glmark2 or vkmark scores, with the runtime (native / proot / chroot-ng) and on-screen or headless. (점수와 실행 환경·화면 출력 여부)
