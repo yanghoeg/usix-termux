@@ -188,9 +188,10 @@ English otherwise. This covers the messages printed by `install.sh`, its prompts
 `prun` errors) are still in Korean for now.
 
 **Log and progress.** Every `install.sh` run writes its full output to
-`~/termux-xfce-install.log`, overwriting the previous run's log. Each package shows its
-elapsed time while it installs, and a warning appears if there is no output for 5 minutes.
-Termux apt calls retry transient download failures and time out stalled mirrors.
+`~/termux-xfce-install.log` (set `TERMUX_XFCE_INSTALL_LOG=""` to disable), overwriting
+the previous run's log. Each package shows its elapsed time while it installs, and a
+warning appears if there is no output for 5 minutes. Termux apt calls retry transient
+download failures and time out stalled mirrors.
 
 Settings are saved in `~/.config/termux-xfce/config` (mode 600). A `--proot-only` run
 preserves the saved display backend and selects the newly configured distro/user for
@@ -244,7 +245,7 @@ GPU acceleration is optional. Install `gpu_native` from App Installer for Termux
 Turnip ICD; missing support or a detected Zink swapchain failure selects software
 rendering. Driver installation does not guarantee acceleration on every Adreno
 model. The launcher owns these settings,
-so they are no longer forced into every shell. `GSK_RENDERER=cairo` remains the
+and they are not forced into every shell. `GSK_RENDERER=cairo` remains the
 GTK4 compatibility setting for the X11 session.
 
 Removing `gpu_native` in App Installer disables X11 acceleration on the next
@@ -275,8 +276,8 @@ Wayland uses the separate Anland/KWin runtime described in
 ## ptrace-free Runtime and Host Info Bridge
 
 This was implemented after the "glibc rootfs Linux runtime" work published by 흡혈귀왕 on
-meeco.kr. That work covers ptrace-free execution ([06-16](https://meeco.kr/mini/41529519)), an
-Android Host Info Bridge with an app checklist ([06-29](https://meeco.kr/ITplus/41603434)), and
+meeco.kr. That work covers [ptrace-free execution](https://meeco.kr/mini/41529519), an
+[Android Host Info Bridge with an app checklist](https://meeco.kr/ITplus/41603434), and
 Turnip/Zink GPU. The original is not published, so the same structure was built here from open
 components.
 
@@ -285,7 +286,7 @@ components.
 | ptrace-free execution | With `PRUN_RUNTIME=chroot-ng` (env or config), `prun` runs the same proot-distro rootfs through [chroot-ng](https://github.com/sylirre/fake-chroot-ng) (Apache-2.0), built from source by the App Installer item `chroot_ng`. Root tasks such as package installs stay with proot-distro. |
 | Android Host Info Bridge | `termux-xfce-hostinfo` rebuilds the blocked `/proc/stat`, `uptime` and `loadavg` from per-core cpuidle and `sysinfo`, and fills device (DMI) and SoC names from getprop. htop, btop, glances, fastfetch and inxi in the guest, and native Termux htop, show real values. Per-interface network byte counters come from Android's `netstats` system service (no permission needed), so the btop network panel works natively and under chroot-ng. The same values rebuild `/proc/net/dev` for htop's network meter and psutil, natively through the hook and in proot and chroot-ng guests. |
 | GPU | `gpu_proot` adds KGSL Turnip (Vulkan) and Freedreno KGSL (OpenGL, Ubuntu); see [GPU Acceleration](#gpu-acceleration). |
-| Big CPU cores | GitHub Termux gets the Termux:X11 sharedUid build (if the regular build is already installed, the installer explains how to switch), so Samsung One UI does not confine Termux apps to small cores while the X11 screen is shown ([termux-x11#1022](https://github.com/termux/termux-x11/issues/1022)). Measured: XFCE processes move from `/moderate` (4 cores) to `/top-app` (all 8), and an 8-thread sysbench in the container goes from 4809 to 19576 events/s (about 4.1×) |
+| Big CPU cores | GitHub Termux gets the Termux:X11 sharedUid build (if the regular build is already installed, the installer updates it and explains how to switch to the sharedUid build), so Samsung One UI does not confine Termux apps to small cores while the X11 screen is shown ([termux-x11#1022](https://github.com/termux/termux-x11/issues/1022)). Measured: XFCE processes move from `/moderate` (4 cores) to `/top-app` (all 8), and an 8-thread sysbench in the container goes from 4809 to 19576 events/s (about 4.1×) |
 
 Runtime measurements (`prun true`, `find /usr`, vkmark) are in [Benchmarks](#benchmarks).
 
@@ -387,13 +388,17 @@ bash app-installer/app-install.sh remove vlc
 - **Termux native first** — GIMP, Inkscape, Thunderbird install as native
 - **proot auto-routing** — LibreOffice, VS Code, DBeaver, etc. install inside proot
 - **proot launchers** — open the distro and user selected at install time, including after a default distro change
-- **Upgrade** — installed Claude Code, Codex CLI and Notion entries offer *Upgrade*.
+- **Upgrade** — in the GUI, installed Claude Code, Codex CLI, Antigravity CLI
+  (`agy`), Notion, and Korean Locale (`korean_locale`) entries offer *Upgrade*.
   Claude Code targets its pinned version and can restore a backup after a failed
-  download or version smoke check; this does not test `/login`. Codex targets its own
-  pin without that rollback flow. Notion refreshes its Firefox launcher.
+  download, wrapper install, or version smoke check; this does not test `/login`.
+  Codex CLI and Antigravity CLI update to their pinned versions without that rollback
+  flow. Notion refreshes its Firefox launcher, and Korean Locale rebuilds
+  `force_gettext.so` and its RC block without re-selecting a catalog ZIP.
 
-The CLI has no `upgrade` or `rollback` subcommand. App IDs, install targets and
-limitations are listed in the [App Installer README](app-installer/README.md).
+Upgrades are GUI-only; the CLI has no `upgrade` or `rollback` subcommand. App IDs,
+install targets and limitations are listed in the
+[App Installer README](app-installer/README.md).
 
 Source: [yanghoeg/App-Installer](https://github.com/yanghoeg/App-Installer) (Git Submodule)
 
@@ -408,6 +413,8 @@ p10k configure        # Reconfigure p10k prompt
 ll          # eza -alhgF
 ls          # eza -lF --icons
 cat         # bat
+htop        # termux-xfce-hostinfo exec htop
+btop        # termux-xfce-hostinfo exec btop
 gpu-info    # show Adreno GPU model
 zink        # run app with Zink forced
 hud         # run app with FPS overlay
@@ -422,7 +429,7 @@ zrunhud     # run proot app with Zink + FPS overlay
 |----------|----------|
 | Base utils | wget, unzip, which, ncurses-utils, dbus, pulseaudio, yad, zenity, termux-api, termux-services |
 | XFCE | xfce4, xfce4-goodies, firefox, flameshot, papirus-icon-theme, pavucontrol-qt, fontconfig-utils, libuv, libsimdutf |
-| Display server | x11: termux-x11-nightly, xdotool, xclip, wmctrl, mesa-demos<br>wayland: Anland 5.13.3, patched KWin/Xwayland/Mesa, pipewire, util-linux, xdotool, xclip, wmctrl |
+| Display server | x11: termux-x11-nightly, xdotool, xclip, wmctrl, mesa-demos, util-linux<br>wayland: Anland 5.13.3, patched KWin/Xwayland/Mesa, pipewire, util-linux, xdotool, xclip, wmctrl |
 | Plasma (wayland only) | plasma-workspace, plasma-desktop, kscreen, systemsettings, plasma-integration, plasma-pa, milou, spectacle |
 | CLI | git, zsh, eza, bat, fzf, ripgrep, fd, sd, zoxide, lazygit, gitui, git-delta, difftastic, starship, atuin, zellij, htop, procs, dust, duf, ncdu, yazi, glow, tealdeer, xh, uv, onefetch, jq, fastfetch, netcat-openbsd |
 | APKs | Termux:X11 (x11) or Anland (wayland), Termux:API, Termux:Float, Termux:Widget, Termux:Boot |
@@ -467,10 +474,12 @@ wine notepad.exe          # run through the active backend
 wine-hangover notepad.exe # target a backend explicitly
 ```
 
-> The default prefixes are separate. Switching backends does not migrate Windows
-> apps. Reinstall apps for the selected backend; the installer’s status can still
-> reflect a shared launcher from the previous backend. Performance and app
-> compatibility depend on the device and workload. See the
+> The default prefixes are separate, and switching backends does not migrate Windows
+> apps. Each installed Wine app records its target backend and prefix, so its
+> launcher and removal keep targeting that prefix even after switching backends.
+> To move an app to the other backend through App Installer, remove it first, switch
+> backends, then install it again. Performance and app compatibility depend on the
+> device and workload. See the
 > [Wine guide](app-installer/README.md#wine--two-backends).
 
 ## Autostart on Boot
@@ -656,6 +665,7 @@ usix-termux/
 │   ├── xfce_env.sh               ← XFCE setup
 │   ├── proot_env.sh              ← proot logic (Ubuntu/Arch common)
 │   └── locale_ko.sh              ← Korean locale (LD_PRELOAD gettext hook)
+├── assets/                       ← desktop image, gettext hook and hostinfo C sources
 ├── runtime/                      ← Anland session supervisor
 ├── docs/                         ← Anland setup and limitations
 ├── tests/                        ← automated tests and installation matrix guide

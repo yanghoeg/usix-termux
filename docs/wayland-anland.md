@@ -1,7 +1,7 @@
 # Anland Wayland
 
 `--display wayland` connects **Anland: Termux APK → anland daemon → startplasma-wayland
-(patched KWin) → KDE Plasma**. The launcher no longer starts Termux:X11 or nested-X11
+(patched KWin) → KDE Plasma**. It runs Anland directly without Termux:X11 or nested-X11
 labwc.
 
 The Wayland session runs Plasma. Existing SM-F956N / Adreno 750 device notes
@@ -120,10 +120,10 @@ keyboard display on tapping a desktop text field is not claimed by this integrat
 ## Pinned dependencies
 
 The Plasma shell packages (`plasma-workspace`, `plasma-desktop`, `kscreen`,
-`systemsettings`, `plasma-integration`, `plasma-pa`, `milou`) and the screenshot tool
-`spectacle` come from Termux's
-x11-repo at its current version and are not pinned; only the patched graphics and
-compositor packages below are.
+`systemsettings`, `plasma-integration`, `plasma-pa`, `milou`), `spectacle`, and the
+supporting utilities (`pipewire`, `util-linux`, `xdotool`, `xclip`, `wmctrl`) come from
+Termux's repositories at their current versions and are not pinned; only the patched
+graphics and compositor packages below are.
 
 | Package | Version |
 | --- | --- |
@@ -168,21 +168,19 @@ to `--display wayland` does not enable VNC access. See the
 * Logs: `~/.xfce-wayland.log`. Anland handles the clipboard; the outer-X11 xclip
   polling daemon is not started. Existing PulseAudio TCP audio remains available;
   microphone/camera streams use a separate PipeWire runtime.
-* Host tests cover APK selection, hardware preflight, corrupt downloads, install
-  failures, launcher generation, and actual shell supervision with mock processes.
-  The mock compositor supplies `DISPLAY=:91` to catch hardcoded `:0` regressions.
-* Earlier device observations (SM-F956N, Adreno 750): Plasma shell renders, KWin composites
-  through OpenGL 4.6 on `freedreno`/FD750, Xwayland runs glamor on the KGSL surfaceless
-  EGL backend (`zink`/Turnip, direct rendering), `kscreen-doctor` reports the output at
-  scale 2, `plasma-apply-wallpaperimage` sets the wallpaper, and Korean is typed from
-  the Android keyboard over Wayland `text-input` with the IME variables unset —
-  leaving `GTK_IM_MODULE`/`QT_IM_MODULE`/`XMODIFIERS` set to `nimf` broke input
-  instead. `NotShowIn=KDE` keeps XFCE's autostart from starting `nimf`, but Plasma's
-  `manage-inputmethod` applet may still launch it; it is not needed on this path.
-  These checks were made before the blockers above were hit.
+* Host tests (`display_wayland`, see [tests/INSTALL_MATRIX.md](../tests/INSTALL_MATRIX.md))
+  cover APK selection, hardware preflight, corrupt downloads, install failures, launcher
+  generation, startup deadline handling, and shell supervision with mock processes
+  (supplying `DISPLAY=:91` to catch hardcoded `:0` regressions).
+* Device observations on SM-F956N (Adreno 750) before hitting the blockers above: Plasma
+  renders with KWin compositing over OpenGL 4.6 (`freedreno`/FD750) and Xwayland glamor on
+  KGSL (`zink`/Turnip); Android keyboard Korean input works over Wayland `text-input` only
+  with X11 IME variables (`GTK_IM_MODULE`/`QT_IM_MODULE`/`XMODIFIERS`) unset (`NotShowIn=KDE`
+  excludes XFCE's `nimf` autostart, though Plasma's `manage-inputmethod` applet may still
+  start it).
 * **Device checks still required:** rotation/app switching, clipboard, proot GUI apps,
   sound, Spectacle screenshots (full/region/window), and X11 with the shared patched
-  Mesa packages. The `screenshot` wrapper now dispatches Wayland captures to Spectacle;
+  Mesa packages. The `screenshot` wrapper dispatches Wayland captures to Spectacle;
   mock tests verify dispatch, but actual capture still needs a device check. XFCE's
   XDG autostart entries for Conky and X11 input helpers remain excluded from KDE.
 

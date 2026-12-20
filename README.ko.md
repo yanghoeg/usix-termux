@@ -180,9 +180,9 @@ CLI 옵션은 대응하는 환경변수보다 우선합니다. 배포판이나 �
 아직 한국어로만 나옵니다.
 
 **로그와 진행 표시.** `install.sh`를 실행할 때마다 전체 출력을 `~/termux-xfce-install.log`에
-기록하며, 이전 실행의 로그는 덮어씁니다. 패키지마다 설치 중 경과 시간을 보여 주고, 5분 동안
-출력이 없으면 경고합니다. Termux apt 호출은 일시적인 다운로드 실패를 재시도하고 멈춘 미러에서는
-시간 제한으로 끝냅니다.
+기록하며(`TERMUX_XFCE_INSTALL_LOG=""`이면 끔), 이전 실행의 로그는 덮어씁니다. 패키지마다 설치 중
+경과 시간을 보여 주고, 5분 동안 출력이 없으면 경고합니다. Termux apt 호출은 일시적인 다운로드
+실패를 재시도하고 멈춘 미러에서는 시간 제한으로 끝냅니다.
 
 설정은 `~/.config/termux-xfce/config`에 권한 600으로 저장합니다. `--proot-only`는
 기존 디스플레이 설정을 유지하고 새로 구성한 배포판·사용자를 `prun`과 App Installer의
@@ -249,7 +249,7 @@ Ubuntu 24.04·25.10·26.04에서는 [lfdevs](https://github.com/lfdevs/mesa-for-
 Mesa 빌드(버전·SHA-256 고정)도 배포판 Mesa 파일을 건드리지 않고 `/opt/termux-xfce-mesa`에 넣습니다.
 그리고 OpenGL을 Zink 대신 Freedreno KGSL 드라이버로 돌립니다. 화면 출력 OpenGL이 약 10배 빨라집니다([벤치마크](#벤치마크)).
 화면 없는 EGL 확인에서 Freedreno 렌더러가 잡힐 때만 켜고, 아니면 OpenGL은 Zink로 남습니다. `gpu_proot`를 제거하면
-기존 기본 설치기가 남긴 GPU 설정도 함께 해제됩니다. 변경 후 실행 중인 앱을 다시 시작하세요.
+컨테이너의 GPU 설정과 기존 기본 설치기가 남긴 GPU 설정을 모두 해제합니다. 변경 후 실행 중인 앱을 다시 시작하세요.
 
 ```bash
 gpu-info          # GPU 모델 확인
@@ -263,8 +263,8 @@ Wayland는 별도의 Anland/KWin 런타임을 사용합니다. 자세한 내용�
 ## ptrace 없는 런타임과 Host Info Bridge
 
 미코(meeco.kr)의 흡혈귀왕님이 공개한 "glibc rootfs 리눅스 런타임" 작업을 참고해 구현했습니다.
-그 작업의 핵심은 ptrace 오버헤드 없는 실행([06-16](https://meeco.kr/mini/41529519)), Android Host Info Bridge와
-앱 체크리스트([06-29](https://meeco.kr/ITplus/41603434)), Turnip/Zink GPU입니다. 원 작업은 공개되지 않아서 같은 구성을
+그 작업의 핵심은 [ptrace 오버헤드 없는 실행](https://meeco.kr/mini/41529519),
+[Android Host Info Bridge와 앱 체크리스트](https://meeco.kr/ITplus/41603434), Turnip/Zink GPU입니다. 원 작업은 공개되지 않아서 같은 구성을
 공개된 구성요소로 이 저장소에 직접 구현했습니다.
 
 | 구성 | 이 저장소의 구현 |
@@ -272,7 +272,7 @@ Wayland는 별도의 Anland/KWin 런타임을 사용합니다. 자세한 내용�
 | ptrace 없는 실행 | `PRUN_RUNTIME=chroot-ng`(env 또는 config)이면 App Installer `chroot_ng`가 소스 빌드한 [chroot-ng](https://github.com/sylirre/fake-chroot-ng)(Apache-2.0)로 같은 proot-distro rootfs를 실행합니다. 패키지 설치 같은 root 작업은 proot-distro가 계속 맡습니다. |
 | Android Host Info Bridge | `termux-xfce-hostinfo`가 Android이 막은 `/proc/stat`·`uptime`·`loadavg`를 코어별 cpuidle과 `sysinfo`로 만들고, getprop으로 기기 정보(DMI)와 SoC 이름을 채웁니다. 게스트의 htop·btop·glances·fastfetch·inxi와 Termux 네이티브 htop에 실제 값이 나옵니다. 인터페이스별 네트워크 바이트 수는 권한 없이 부를 수 있는 Android 시스템 서비스 `netstats`에서 받아, 네이티브와 chroot-ng의 btop 네트워크 칸에 나옵니다. 같은 값으로 `/proc/net/dev`도 만들어, 네이티브(훅)와 proot·chroot-ng 게스트의 htop 네트워크 미터·psutil이 읽습니다. |
 | GPU | `gpu_proot`가 KGSL Turnip(Vulkan)과 Freedreno KGSL(OpenGL, Ubuntu)을 넣습니다([GPU 가속](#gpu-가속)). |
-| 큰 CPU 코어 | GitHub판 Termux에는 Termux:X11 sharedUid 판을 설치합니다(일반판이 이미 있으면 제거 후 설치하도록 안내). X11 화면을 보는 동안에도 Samsung OneUI가 Termux 쪽 앱을 작은 코어로 묶지 않습니다([termux-x11#1022](https://github.com/termux/termux-x11/issues/1022)). 실측: XFCE 프로세스가 `/moderate`(코어 4개)에서 `/top-app`(8개 전부)로 바뀌고, 컨테이너 sysbench 8스레드가 4809→19576 events/s(약 4.1배) |
+| 큰 CPU 코어 | GitHub판 Termux에는 Termux:X11 sharedUid 판을 설치합니다(일반판이 이미 있으면 일반판을 업데이트하면서 sharedUid 판으로 바꾸는 방법을 안내). X11 화면을 보는 동안에도 Samsung OneUI가 Termux 쪽 앱을 작은 코어로 묶지 않습니다([termux-x11#1022](https://github.com/termux/termux-x11/issues/1022)). 실측: XFCE 프로세스가 `/moderate`(코어 4개)에서 `/top-app`(8개 전부)로 바뀌고, 컨테이너 sysbench 8스레드가 4809→19576 events/s(약 4.1배) |
 
 런타임 측정값(`prun true`, `find /usr`, vkmark)은 [벤치마크](#벤치마크)에 있습니다.
 
@@ -371,13 +371,16 @@ bash app-installer/app-install.sh remove vlc
 - **Termux native 우선** — GIMP, Inkscape, Thunderbird 등은 네이티브 설치
 - **proot 자동 라우팅** — LibreOffice, VS Code, DBeaver 등은 proot 내부 설치
 - **proot 런처** — 기본 배포판을 변경해도 앱을 설치할 때 선택한 배포판과 사용자로 실행합니다.
-- **업그레이드** — 설치된 Claude Code, Codex CLI, Notion에는 *업그레이드*가 표시됩니다.
-  Claude Code는 고정 버전으로 갱신하며 다운로드나 버전 스모크 검사에 실패하면 백업으로
-  복원할 수 있습니다. 이 검사는 `/login`을 확인하지 않습니다. Codex는 자체 고정 버전으로
-  갱신하지만 같은 롤백 절차는 없고, Notion은 Firefox 런처를 갱신합니다.
+- **업그레이드** — GUI에서 설치된 Claude Code, Codex CLI, Antigravity CLI(`agy`),
+  Notion, 한글 로케일(`korean_locale`)에는 *업그레이드*가 표시됩니다.
+  Claude Code는 고정 버전으로 갱신하며 다운로드·래퍼 설치·버전 스모크 검사에
+  실패하면 백업으로 복원할 수 있습니다(이 검사는 `/login`을 확인하지 않습니다).
+  Codex CLI와 Antigravity CLI는 자체 고정 버전으로 갱신하며 같은 롤백 절차는
+  없습니다. Notion은 Firefox 런처를 갱신하고, 한글 로케일은 번역 카탈로그 ZIP을
+  다시 고르지 않고 `force_gettext.so`와 RC 설정만 갱신합니다.
 
-CLI에는 `upgrade`나 `rollback` 하위 명령이 없습니다. 앱 ID, 설치 위치, 제약은
-[App Installer README](app-installer/README.ko.md)를 참고하세요.
+업그레이드는 GUI 전용이며 CLI에는 `upgrade`나 `rollback` 하위 명령이 없습니다.
+앱 ID, 설치 위치, 제약은 [App Installer README](app-installer/README.ko.md)를 참고하세요.
 
 소스: [yanghoeg/App-Installer](https://github.com/yanghoeg/App-Installer) (Git Submodule)
 
@@ -392,6 +395,8 @@ p10k configure        # p10k 프롬프트 재설정
 ll          # eza -alhgF
 ls          # eza -lF --icons
 cat         # bat
+htop        # termux-xfce-hostinfo exec htop
+btop        # termux-xfce-hostinfo exec btop
 gpu-info    # Adreno GPU 모델 확인
 zink        # Zink 강제 지정으로 앱 실행
 hud         # FPS 오버레이로 앱 실행
@@ -406,7 +411,7 @@ zrunhud     # proot 앱을 Zink + FPS 오버레이로 실행
 |------|--------|
 | 기본 유틸 | wget, unzip, which, ncurses-utils, dbus, pulseaudio, yad, zenity, termux-api, termux-services |
 | XFCE | xfce4, xfce4-goodies, firefox, flameshot, papirus-icon-theme, pavucontrol-qt, fontconfig-utils, libuv, libsimdutf |
-| 디스플레이 서버 | x11: termux-x11-nightly, xdotool, xclip, wmctrl, mesa-demos<br>wayland: Anland 5.13.3, 패치 KWin/Xwayland/Mesa, pipewire, util-linux, xdotool, xclip, wmctrl |
+| 디스플레이 서버 | x11: termux-x11-nightly, xdotool, xclip, wmctrl, mesa-demos, util-linux<br>wayland: Anland 5.13.3, 패치 KWin/Xwayland/Mesa, pipewire, util-linux, xdotool, xclip, wmctrl |
 | Plasma (wayland 전용) | plasma-workspace, plasma-desktop, kscreen, systemsettings, plasma-integration, plasma-pa, milou, spectacle |
 | CLI | git, zsh, eza, bat, fzf, ripgrep, fd, sd, zoxide, lazygit, gitui, git-delta, difftastic, starship, atuin, zellij, htop, procs, dust, duf, ncdu, yazi, glow, tealdeer, xh, uv, onefetch, jq, fastfetch, netcat-openbsd |
 | APK | Termux:X11(x11) 또는 Anland(wayland), Termux:API, Termux:Float, Termux:Widget, Termux:Boot |
@@ -451,9 +456,10 @@ wine-hangover notepad.exe # 백엔드를 직접 지정해 실행
 ```
 
 > 기본 prefix는 서로 분리되어 있으며 백엔드를 바꿔도 Windows 앱이 옮겨지지는 않습니다.
-> 선택한 백엔드에 앱을 다시 설치하세요. 기존 백엔드의 공용 런처 때문에 설치 상태가 그대로
-> 표시될 수 있습니다. 성능과 앱 호환성은 기기와 작업에 따라 다릅니다.
-> [Wine 안내](app-installer/README.ko.md#wine--두-가지-백엔드)를 참고하세요.
+> 설치된 각 Wine 앱은 설치 당시 백엔드와 prefix를 기록하므로, 백엔드를 전환한 뒤에도
+> 런처 실행과 제거는 해당 prefix를 따릅니다. App Installer로 다른 백엔드에 옮겨 설치하려면
+> 먼저 제거한 뒤 백엔드를 전환하고 다시 설치하세요. 성능과 앱 호환성은 기기와 작업에
+> 따라 다릅니다. [Wine 안내](app-installer/README.ko.md#wine--두-가지-백엔드)를 참고하세요.
 
 ## 부팅 시 자동 시작
 
@@ -626,6 +632,7 @@ usix-termux/
 │   ├── xfce_env.sh               ← XFCE 설정
 │   ├── proot_env.sh              ← proot (Ubuntu/Arch 공통)
 │   └── locale_ko.sh              ← 한글 로케일 (LD_PRELOAD)
+├── assets/                       ← 스크린샷, gettext 훅·hostinfo C 소스
 ├── runtime/                      ← Anland 세션 supervisor
 ├── docs/                         ← Anland 구성과 제약
 ├── tests/                        ← 자동화 테스트와 설치 매트릭스 안내
