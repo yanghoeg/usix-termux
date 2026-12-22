@@ -196,13 +196,13 @@ AI CLI 실제 로그인 흐름은 실기기에서 별도로 검증한다 (`tests
 - **proot 한글 로케일 (`korean_proot`)**: Arch `~/.bash_profile→~/.bashrc` 체인이 `~/.profile`을 무시하므로
   `/etc/profile.d/termux-xfce-locale.sh`(모든 로그인 셸 경유)에 `export`로 기록한다
 - **AI CLI 핀·래퍼 (`claude_code`, `codex`, `agy`)**:
-  - `claude_code`: 핀 `2.1.326`, 래퍼는 `unset LD_PRELOAD` 후 glibc `ld.so`를 직접 `exec`(`grun` 미경유).
+  - `claude_code`: 핀 `2.1.354`, 래퍼는 `unset LD_PRELOAD` 후 glibc `ld.so`를 직접 `exec`(`grun` 미경유).
     롤백·복구는 `app-installer/docs/claude-code-login-regression.md` 참고
-  - `codex`: 핀 `0.167.0`, 래퍼가 `-c features.daemon_auto_start=false`를 주입해 임베디드 모드로 고정.
+  - `codex`: 핀 `0.179.0`, 래퍼가 `-c features.daemon_auto_start=false`를 주입해 임베디드 모드로 고정.
     롤백은 본체·`codex-code-mode-host` sha256이 둘 다 등록된 버전으로만 가능(`0.153.4`는 본체만 등록).
     Android에서 기본 bwrap sandbox는 `Permission denied (os error 13)`로 실패하므로 명령 실행에는
     `-c sandbox_mode=danger-full-access` 같은 해제가 필요
-  - `agy`: 핀 `1.5.20`(업스트림 Android/Bionic 빌드), 래퍼가 `AGY_CLI_DISABLE_AUTO_UPDATE=1`을 설정하며
+  - `agy`: 핀 `1.6.1`(업스트림 Android/Bionic 빌드), 래퍼가 `AGY_CLI_DISABLE_AUTO_UPDATE=1`을 설정하며
     `app_verify_agy`가 manifest 버전과 바이너리 해시로 핀 유지를 검사한다
 - **Termux:X11 소프트 키보드 한글 경로**: 삼성 키보드 등 Android IME의 한글은 Termux:X11이
   `setComposingText`/`commitText`로 받아 음절마다 BackSpace + 유니코드 키 주입(동적 keycode)으로
