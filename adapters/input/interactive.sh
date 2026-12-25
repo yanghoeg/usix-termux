@@ -19,25 +19,31 @@ _interactive_cancel() {
 resolve_interactive_inputs() {
     # proot 설치 여부
     if [ "${SKIP_PROOT:-false}" = "false" ] && [ -z "${PROOT_DISTRO:-}" ]; then
-        local distro_choice none_choice
-        none_choice=$(msg "none (Termux native only)" "없음 (Termux native만)")
-        distro_choice=$(ui_select \
-            "$(msg "Choose a proot distro" "proot-distro 선택")" \
-            "$(msg "Choose a Linux environment to install (Termux native XFCE is always installed):" "설치할 Linux 환경을 선택하세요 (Termux native XFCE는 항상 설치됩니다):")" \
-            "ubuntu" \
-            "archlinux" \
-            "$none_choice") || _interactive_cancel
+        local distro_choice none_choice=""
+        if [ "${PROOT_ONLY:-false}" = "true" ]; then
+            distro_choice=$(ui_select \
+                "$(msg "Choose a proot distro" "proot-distro 선택")" \
+                "$(msg "Choose a Linux environment to install (--proot-only):" "설치할 Linux 환경을 선택하세요 (--proot-only):")" \
+                "ubuntu" \
+                "archlinux") || _interactive_cancel
+        else
+            none_choice=$(msg "none (Termux native only)" "없음 (Termux native만)")
+            distro_choice=$(ui_select \
+                "$(msg "Choose a proot distro" "proot-distro 선택")" \
+                "$(msg "Choose a Linux environment to install (Termux native XFCE is always installed):" "설치할 Linux 환경을 선택하세요 (Termux native XFCE는 항상 설치됩니다):")" \
+                "ubuntu" \
+                "archlinux" \
+                "$none_choice") || _interactive_cancel
+        fi
 
-        case "$distro_choice" in
-            "$none_choice")
-                SKIP_PROOT=true
-                PROOT_DISTRO=""
-                ;;
-            *)
-                PROOT_DISTRO="$distro_choice"
-                ;;
-        esac
-        export PROOT_DISTRO SKIP_PROOT
+        if [ -n "$none_choice" ] && [ "$distro_choice" = "$none_choice" ]; then
+            SKIP_PROOT=true
+            PROOT_DISTRO=""
+            PROOT_USER=""
+        else
+            PROOT_DISTRO="$distro_choice"
+        fi
+        export PROOT_DISTRO SKIP_PROOT PROOT_USER
     fi
 
     # proot를 실제로 설치할 때만 사용자 이름을 묻는다.

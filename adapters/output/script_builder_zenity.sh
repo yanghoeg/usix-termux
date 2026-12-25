@@ -108,7 +108,7 @@ PULSE
         # ── 6. 한글 로케일 (공유) ──
         cat << 'LOCALE'
 # 한글 로케일 — force_gettext.so가 설치되어 있으면 자동 적용
-_PREFIX="/data/data/com.termux/files/usr"
+_PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
 if [ -f "$_PREFIX/lib/force_gettext.so" ]; then
     export LANG="ko_KR.UTF-8"
     export LANGUAGE="ko_KR:ko:en_US:en"
@@ -162,20 +162,22 @@ if [ "$_gpu_native_state" != disabled ] && [ -n "$GPU_MODEL" ] &&
     export MESA_VK_WSI_PRESENT_MODE=fifo
 
     # Zink present(WSI) 검증 — 일부 mesa/Turnip 버전은 Termux:X11 창에 Vulkan
-    # 스왑체인을 만들지 못해(CreateSwapchainKHR 실패) 화면이 검게 나온다. glxinfo로
-    # 실제 present 경로를 검사해 실패하면 소프트웨어(llvmpipe)로 폴백한다.
-    # 판정은 grep 대신 bash 내장 case로 — 세션 전역 LD_PRELOAD/PATH 오염에도 견고.
+    # 스왑체인을 만들지 못하거나(CreateSwapchainKHR 실패) glxinfo 자체가 비정상 종료해
+    # 화면이 검게 나온다. glxinfo 종료 코드와 오류 문자열을 모두 검사해 실패하면
+    # 소프트웨어(llvmpipe)로 폴백한다.
     if command -v glxinfo >/dev/null 2>&1; then
-        _zink_err=$(DISPLAY="$XDISPLAY" timeout 15 glxinfo -B 2>&1 >/dev/null)
-        case "$_zink_err" in
-            *"could not create swapchain"*|*"CreateSwapchainKHR failed"*)
-                echo "WARN: Zink 스왑체인 생성 실패 감지 — 소프트웨어 렌더링으로 폴백합니다." >&2
-                unset MESA_VK_WSI_PRESENT_MODE TU_DEBUG ZINK_DESCRIPTORS
-                export MESA_LOADER_DRIVER_OVERRIDE=llvmpipe
-                export LIBGL_ALWAYS_SOFTWARE=1
-                ;;
-        esac
-        unset _zink_err
+        _zink_rc=0
+        _zink_err=$(DISPLAY="$XDISPLAY" timeout 15 glxinfo -B 2>&1 >/dev/null) || _zink_rc=$?
+        if [ "$_zink_rc" -ne 0 ] || case "$_zink_err" in
+            *"could not create swapchain"*|*"CreateSwapchainKHR failed"*) true ;;
+            *) false ;;
+        esac; then
+            echo "WARN: Zink 렌더링/스왑체인 검증 실패(rc=${_zink_rc}) — 소프트웨어 렌더링으로 폴백합니다." >&2
+            unset MESA_LOADER_DRIVER_OVERRIDE GALLIUM_DRIVER TURNIP_KMD
+            unset MESA_VK_WSI_PRESENT_MODE TU_DEBUG ZINK_DESCRIPTORS
+            export LIBGL_ALWAYS_SOFTWARE=1
+        fi
+        unset _zink_err _zink_rc
     fi
 else
     # 사용자 선택 또는 KGSL 미감지 시 llvmpipe 사용
@@ -207,18 +209,48 @@ HEADER
 
         cat << 'BODY'
 
+_kds_notify() {
+    echo "$1" >&2
+    if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ] && command -v zenity >/dev/null 2>&1; then
+        GSK_RENDERER=cairo zenity --info --no-markup --text="$1" 2>/dev/null || true
+    fi
+}
+
+# XFCE 패널·메뉴에서 실행되면 현재 프로세스 그룹이 session.pid의 그룹(-PGID)과 같아
+# 자기 자신에게 SIGTERM/SIGKILL을 보내 정리 도중 중단될 수 있다. 해당 경우에만 새 세션으로 분리한다.
+if [ -z "${_KDS_DETACHED:-}" ] && [ -r "/proc/$$/stat" ] && command -v setsid >/dev/null 2>&1; then
+    IFS= read -r _kds_stat < "/proc/$$/stat" || _kds_stat=""
+    IFS=' ' read -ra _kds_fields <<< "${_kds_stat##*) }"
+    _kds_pgid="${_kds_fields[2]:-}"
+    if [ -n "$_kds_pgid" ]; then
+        for _kds_pf in session anland-worker display; do
+            _kds_tgt=$(_session_pidfile_target "$SESSION_STATE_DIR/$_kds_pf.pid" 2>/dev/null || true)
+            if [ "$_kds_tgt" = "-$_kds_pgid" ]; then
+                export _KDS_DETACHED=1
+                if setsid -w true >/dev/null 2>&1; then
+                    exec setsid -w "${BASH:-bash}" "$0" "$@"
+                else
+                    exec setsid "${BASH:-bash}" "$0" "$@"
+                fi
+            fi
+        done
+    fi
+    unset _kds_stat _kds_fields _kds_pgid _kds_pf _kds_tgt
+fi
+trap '' HUP TERM
+
 if pgrep -x 'apt|apt-get|dpkg|nala' > /dev/null; then
-    zenity --info --text="패키지 설치 중입니다. 완료 후 시도하세요."
+    _kds_notify "패키지 설치 중입니다. 완료 후 시도하세요."
     exit 1
 fi
 
 if [ ! -d "$SESSION_STATE_DIR" ]; then
-    zenity --info --text="실행 중인 세션을 찾을 수 없습니다."
+    _kds_notify "실행 중인 세션을 찾을 수 없습니다."
     exit 0
 fi
 exec 9>"$SESSION_STATE_DIR/start.lock" || exit 1
 flock -n 9 || {
-    zenity --info --text="세션을 시작하는 중입니다. 잠시 후 시도하세요."
+    _kds_notify "세션을 시작하는 중입니다. 잠시 후 시도하세요."
     exit 1
 }
 _kill_display_session
@@ -234,12 +266,46 @@ script_build_cp2menu() {
     {
     printf '#!/data/data/com.termux/files/usr/bin/bash\nDESKTOP_HELPER=%q\n' "$desktop_helper"
     cat << 'EOF'
+export GSK_RENDERER=cairo
 _cp2menu_error() {
     echo "[ERROR] $1" >&2
-    zenity --error --text="$1" || true
+    zenity --error --no-markup --text="$1" 2>/dev/null || true
 }
 CONFIG="$HOME/.config/termux-xfce/config"
-[ -f "$CONFIG" ] && source "$CONFIG"
+if [ -f "$CONFIG" ]; then
+    _cp2_read_cfg() {
+        awk -v key="$1" '
+            BEGIN { val = ""; found = 0 }
+            {
+                line = $0; sub(/\r$/, "", line); sub(/^[[:space:]]+/, "", line)
+                if (line ~ /^#/ || line == "") next
+                sub(/^export[[:space:]]+/, "", line)
+                if (line !~ ("^" key "[[:space:]]*=")) next
+                sub("^" key "[[:space:]]*=[[:space:]]*", "", line)
+                if (line ~ /^"/) { sub(/^"/, "", line); if (match(line, /"/)) line = substr(line, 1, RSTART - 1) }
+                else if (line ~ /^\x27/) { sub(/^\x27/, "", line); if (match(line, /\x27/)) line = substr(line, 1, RSTART - 1) }
+                else { sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line) }
+                val = line; found = 1
+            }
+            END { if (found) printf "%s\n", val; else exit 1 }
+        ' "$CONFIG" 2>/dev/null
+    }
+    if _v=$(_cp2_read_cfg PROOT_DISTRO); then
+        if [[ "$_v" =~ ^[a-zA-Z0-9._-]*$ ]] && [[ "$_v" != "." ]] && [[ "$_v" != ".." ]]; then
+            PROOT_DISTRO="$_v"
+        else
+            PROOT_DISTRO=""
+        fi
+    fi
+    if _v=$(_cp2_read_cfg PROOT_USER); then
+        [[ "$_v" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] && PROOT_USER="$_v" || PROOT_USER=""
+    fi
+    if [ -z "${PROOT_ROOTFS_BASE:-}" ] && _v=$(_cp2_read_cfg PROOT_ROOTFS_BASE); then
+        [[ "$_v" = /* ]] && PROOT_ROOTFS_BASE="$_v"
+    fi
+    unset _v
+    unset -f _cp2_read_cfg
+fi
 
 DISTRO="${PROOT_DISTRO:-}"
 if [ -z "$DISTRO" ]; then
@@ -272,7 +338,7 @@ if [ -z "${PROOT_USER:-}" ]; then
     PROOT_USER="${PROOT_USER:-user}"
 fi
 
-action=$(zenity --list --title="cp2menu" --text="작업 선택:" \
+action=$(zenity --list --no-markup --title="cp2menu" --text="작업 선택:" \
     --radiolist --column="" --column="Action" \
     TRUE "Copy .desktop file" FALSE "Remove .desktop file")
 
@@ -281,7 +347,7 @@ action=$(zenity --list --title="cp2menu" --text="작업 선택:" \
 if [[ "$action" == "Copy .desktop file" ]]; then
     selected=$(zenity --file-selection --title=".desktop 파일 선택" \
         --file-filter="*.desktop" \
-        --filename="$ROOTFS/usr/share/applications")
+        --filename="$ROOTFS/usr/share/applications/")
     [ -z "$selected" ] && exit 0
 
     filename="${selected##*/}"
@@ -289,19 +355,27 @@ if [[ "$action" == "Copy .desktop file" ]]; then
         _cp2menu_error "복사 실패: $filename"
         exit 1
     fi
-    zenity --info --text="복사 완료: $filename"
+    zenity --info --no-markup --text="복사 완료: $filename" 2>/dev/null || true
 
 elif [[ "$action" == "Remove .desktop file" ]]; then
     selected=$(zenity --file-selection --title="제거할 .desktop 선택" \
         --file-filter="*.desktop" \
-        --filename="$PREFIX/share/applications")
+        --filename="$PREFIX/share/applications/")
     [ -z "$selected" ] && exit 0
 
-    if ! rm -- "$selected"; then
-        _cp2menu_error "제거 실패: ${selected##*/}"
+    _apps_dir=$(readlink -f -- "$PREFIX/share/applications" 2>/dev/null || printf '%s' "$PREFIX/share/applications")
+    _sel_dir=$(cd -- "$(dirname -- "$selected")" 2>/dev/null && pwd -P || printf '')
+    filename="${selected##*/}"
+    if [ "$_sel_dir" != "$_apps_dir" ] || [[ "$filename" != *.desktop ]]; then
+        _cp2menu_error "허용되지 않은 경로입니다 ($PREFIX/share/applications/*.desktop만 제거 가능): $selected"
         exit 1
     fi
-    zenity --info --text="제거 완료: $(basename "$selected")"
+
+    if ! rm -- "$selected"; then
+        _cp2menu_error "제거 실패: $filename"
+        exit 1
+    fi
+    zenity --info --no-markup --text="제거 완료: $filename" 2>/dev/null || true
 fi
 EOF
     } > "$output"

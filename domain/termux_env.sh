@@ -43,12 +43,19 @@ setup_termux_shortcuts() {
 }
 
 _valid_apk() {
-    [ -s "$1" ] && unzip -tqq "$1" >/dev/null 2>&1 &&
-        unzip -Z1 "$1" 2>/dev/null | grep -Fx AndroidManifest.xml >/dev/null
+    local apk="$1" expected_sha="${2:-}"
+    [ -s "$apk" ] || return 1
+    if [ -n "$expected_sha" ]; then
+        local actual_sha
+        actual_sha=$(sha256sum "$apk" 2>/dev/null) || return 1
+        [ "${actual_sha%% *}" = "$expected_sha" ] || return 1
+    fi
+    unzip -tqq "$apk" >/dev/null 2>&1 &&
+        unzip -Z1 "$apk" 2>/dev/null | grep -Fx AndroidManifest.xml >/dev/null
 }
 
 termux_download_and_open_apk() {
-    local apk_url="$1" apk_filename="$2" cache_policy="${3:-versioned}"
+    local apk_url="$1" apk_filename="$2" cache_policy="${3:-versioned}" expected_sha="${4:-}"
     local dl_dir="$HOME/storage/downloads"
 
     if [ ! -d "$dl_dir" ]; then
@@ -57,7 +64,7 @@ termux_download_and_open_apk() {
     fi
     local apk_path="$dl_dir/$apk_filename" apk_tmp
 
-    if [ "$cache_policy" = versioned ] && _valid_apk "$apk_path"; then
+    if [ "$cache_policy" = versioned ] && _valid_apk "$apk_path" "$expected_sha"; then
         ui_warn "$(msg "Downloaded APK already exists: ${apk_path}" "APK가 이미 다운로드되어 있습니다: ${apk_path}")"
     else
         apk_tmp=$(mktemp "$dl_dir/.apk.XXXXXX") || {
@@ -69,9 +76,9 @@ termux_download_and_open_apk() {
             ui_warn "$(msg "APK download failed: ${apk_url}" "APK 다운로드 실패: ${apk_url}")"
             return 0
         fi
-        if ! _valid_apk "$apk_tmp"; then
+        if ! _valid_apk "$apk_tmp" "$expected_sha"; then
             rm -f -- "$apk_tmp"
-            ui_warn "$(msg "APK format check failed: ${apk_url}" "APK 형식 검증 실패: ${apk_url}")"
+            ui_warn "$(msg "APK integrity/format check failed: ${apk_url}" "APK 무결성·형식 검증 실패: ${apk_url}")"
             return 0
         fi
         if ! mv -fT -- "$apk_tmp" "$apk_path"; then
@@ -86,9 +93,9 @@ termux_download_and_open_apk() {
 }
 
 _setup_termux_companion_apk() {
-    local package="$1" url="$2" filename="$3"
+    local package="$1" url="$2" filename="$3" expected_sha="${4:-}"
     case "${TERMUX_APP__APK_RELEASE:-${TERMUX_APK_RELEASE:-}}" in
-        GITHUB) termux_download_and_open_apk "$url" "$filename" ;;
+        GITHUB) termux_download_and_open_apk "$url" "$filename" versioned "$expected_sha" ;;
         F_DROID)
             local page="https://f-droid.org/packages/$package/"
             termux-open-url "$page" 2>/dev/null ||
@@ -145,30 +152,46 @@ _rc_targets() {
     fi
 }
 
-# 마커가 없으면 내용을 RC 파일에 추가 (멱등성)
+# 마커가 없으면 내용을 RC 파일에 추가 (멱등성, 심볼릭 링크 보존)
 _append_to_rc() {
     local marker="$1"
     local content="$2"
-    local file="$3"
+    local file="$3" target
     [ -f "$file" ] || return 0  # 파일 없으면 건너뜀 (silent failure 방지)
-    grep -qF "$marker" "$file" 2>/dev/null || printf '%s\n' "$content" >> "$file"
+    target=$(readlink -f -- "$file" 2>/dev/null || printf '%s' "$file")
+    grep -qF "$marker" "$target" 2>/dev/null && return 0
+    if [ -s "$target" ] && [ "$(tail -c 1 "$target" 2>/dev/null | wc -l)" -eq 0 ]; then
+        printf '\n' >> "$target"
+    fi
+    printf '%b\n' "$content" >> "$target"
 }
 
 _setup_termux_properties() {
-    local props="$HOME/.termux/termux.properties"
+    local props="$HOME/.termux/termux.properties" target staged
     mkdir -p "$(dirname "$props")"
     [ -f "$props" ] || touch "$props"
-    if ! grep -q "^allow-external-apps = true" "$props" 2>/dev/null; then
-        sed -i 's/# allow-external-apps = true/allow-external-apps = true/g' "$props"
-        # sed 대상 주석이 없었을 경우 직접 추가
-        grep -q "^allow-external-apps = true" "$props" 2>/dev/null || \
-            echo "allow-external-apps = true" >> "$props"
+    target=$(readlink -f -- "$props" 2>/dev/null || printf '%s' "$props")
+
+    if ! grep -q "^allow-external-apps = true" "$target" 2>/dev/null; then
+        staged=$(mktemp "${target}.XXXXXX") || return 1
+        sed 's/# allow-external-apps = true/allow-external-apps = true/g' "$target" > "$staged" &&
+            chmod --reference="$target" "$staged" 2>/dev/null || true
+        mv -f -- "$staged" "$target"
+        if ! grep -q "^allow-external-apps = true" "$target" 2>/dev/null; then
+            [ -s "$target" ] && [ "$(tail -c 1 "$target" 2>/dev/null | wc -l)" -eq 0 ] && printf '\n' >> "$target"
+            echo "allow-external-apps = true" >> "$target"
+        fi
     fi
 
-    if ! grep -q "^bell-character = ignore" "$props" 2>/dev/null; then
-        sed -i 's/# bell-character = ignore/bell-character = ignore/g' "$props"
-        grep -q "^bell-character = ignore" "$props" 2>/dev/null || \
-            echo "bell-character = ignore" >> "$props"
+    if ! grep -q "^bell-character = ignore" "$target" 2>/dev/null; then
+        staged=$(mktemp "${target}.XXXXXX") || return 1
+        sed 's/# bell-character = ignore/bell-character = ignore/g' "$target" > "$staged" &&
+            chmod --reference="$target" "$staged" 2>/dev/null || true
+        mv -f -- "$staged" "$target"
+        if ! grep -q "^bell-character = ignore" "$target" 2>/dev/null; then
+            [ -s "$target" ] && [ "$(tail -c 1 "$target" 2>/dev/null | wc -l)" -eq 0 ] && printf '\n' >> "$target"
+            echo "bell-character = ignore" >> "$target"
+        fi
     fi
 }
 
@@ -187,6 +210,8 @@ _setup_termux_boot_script() {
 # Termux:Boot — 부팅 시 termux-services(runit) 기동
 # 서비스 켜기/끄기: sv-enable <서비스> / sv-disable <서비스>
 # 상태 확인:      sv status <서비스>
+PREFIX="${PREFIX:-/data/data/com.termux/files/usr}"
+export PREFIX
 
 # 활성화된(down 파일이 없는) runit 서비스가 하나라도 있을 때만 wake-lock을 잡는다.
 # 활성 서비스가 없으면 락을 잡지 않아 기기가 deep sleep에 들어갈 수 있다(배터리 절약).
@@ -197,7 +222,7 @@ for _svc in "$PREFIX/var/service/"*; do
     break
 done
 
-. "$PREFIX/etc/profile.d/start-services.sh"
+[ -r "$PREFIX/etc/profile.d/start-services.sh" ] && . "$PREFIX/etc/profile.d/start-services.sh"
 BOOTEOF
     chmod +x "$script"
 }
@@ -249,8 +274,9 @@ alias zink='MESA_LOADER_DRIVER_OVERRIDE=zink TU_DEBUG=noconform ZINK_DESCRIPTORS
 alias hud='GALLIUM_HUD=fps '
 # proot 앱을 FPS HUD + GPU 가속으로 실행: zrunhud glxgears
 alias zrunhud='GALLIUM_HUD=fps MESA_LOADER_DRIVER_OVERRIDE=zink TU_DEBUG=noconform ZINK_DESCRIPTORS=lazy prun '
-# GPU 모델 확인
-alias gpu-info='cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null || echo "KGSL 미감지 (비-Adreno?)"'
+# GPU 모델 확인 (cat=bat alias 재확장 방지)
+alias gpu-info='command cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null || echo "KGSL 미감지 (비-Adreno?)"'
+# 현재 Termux UID 소속 전체 프로세스 강제 종료
 alias shutdown='kill -9 -1'
 ALIASES
 )
@@ -269,17 +295,48 @@ _setup_locale() {
         setup_korean_rc || ui_warn "$(msg "Could not update the Korean RC block." "한글 RC 블록을 갱신하지 못했습니다.")"
     fi
     local block
-    block=$(cat << 'LOCALE'
+    if [ "${INSTALL_LANG:-}" = ko ]; then
+        block=$(cat << 'LOCALE'
 
 # termux-xfce-locale
 export LANG=ko_KR.UTF-8
-export LC_ALL=
 export XDG_CONFIG_HOME="$HOME/.config"
 # XDG_RUNTIME_DIR은 _setup_xdg_runtime 블록에서 관리 (mode 700 user-private)
 LOCALE
 )
+    else
+        block=$(cat << 'LOCALE'
 
+# termux-xfce-locale
+export XDG_CONFIG_HOME="$HOME/.config"
+# XDG_RUNTIME_DIR은 _setup_xdg_runtime 블록에서 관리 (mode 700 user-private)
+LOCALE
+)
+    fi
+
+    local rc target staged
     while IFS= read -r rc; do
+        [ -f "$rc" ] || continue
+        if grep -qF '# termux-xfce-locale' "$rc" 2>/dev/null; then
+            target=$(readlink -f -- "$rc") || continue
+            if [ "${INSTALL_LANG:-}" = ko ] && ! grep -q '^export LANG=ko_KR\.UTF-8$' "$target" 2>/dev/null; then
+                staged=$(mktemp "${target}.XXXXXX") || continue
+                awk '
+                    /^# termux-xfce-locale$/ { print; print "export LANG=ko_KR.UTF-8"; next }
+                    { print }
+                ' "$target" > "$staged" && chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || rm -f -- "$staged"
+            elif [ "${INSTALL_LANG:-}" != ko ] && [ ! -f "$PREFIX/lib/force_gettext.so" ]; then
+                staged=$(mktemp "${target}.XXXXXX") || continue
+                awk '
+                    /^# termux-xfce-locale$/ { in_loc=1; print; next }
+                    in_loc && /^export (LANG=ko_KR\.UTF-8|LC_ALL=)$/ { next }
+                    in_loc && /^export XDG_CONFIG_HOME=/ { print; next }
+                    in_loc && /^# XDG_RUNTIME_DIR/ { in_loc=0; print; next }
+                    { in_loc=0; print }
+                ' "$target" > "$staged" && chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || rm -f -- "$staged"
+            fi
+            continue
+        fi
         _append_to_rc "# termux-xfce-locale" "$block" "$rc"
     done < <(_rc_targets)
 }
@@ -369,10 +426,15 @@ KOREAN
 #      dbus가 "can be written by others" 경고를 띄우며 session bus를 반쯤 고장냄
 #      → flameshot/xfdesktop의 DBus 경고도 여기서 파생됨
 _setup_xdg_runtime() {
-    # 구버전 라인 제거 (마이그레이션)
+    # 구버전 라인 제거 (마이그레이션, 심볼릭 링크 보존)
+    local rc target staged
     while IFS= read -r rc; do
         [ -f "$rc" ] || continue
-        sed -i '\#^export XDG_RUNTIME_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"$#d' "$rc" 2>/dev/null || true
+        grep -Fq 'export XDG_RUNTIME_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"' "$rc" 2>/dev/null || continue
+        target=$(readlink -f -- "$rc") || continue
+        staged=$(mktemp "${target}.XXXXXX") || continue
+        grep -Fxv 'export XDG_RUNTIME_DIR="${TMPDIR:-/data/data/com.termux/files/usr/tmp}"' "$target" > "$staged" || true
+        chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || rm -f -- "$staged"
     done < <(_rc_targets)
 
     local block
@@ -393,12 +455,32 @@ XDGRT
 }
 
 # GPU policy belongs to the session launcher and the optional GPU installers.
-# Remove the exact managed block emitted by previous base installs.
+# Remove the exact managed block emitted by previous base installs without breaking symlinks.
 _migrate_gpu_rc() {
-    local rc
+    local rc target staged
     while IFS= read -r rc; do
         [ -f "$rc" ] || continue
-        sed -i '/^# termux-xfce-gpu /,/^fi$/d' "$rc" || return 1
+        grep -q '^# termux-xfce-gpu ' "$rc" 2>/dev/null || continue
+        target=$(readlink -f -- "$rc") || return 1
+        staged=$(mktemp "${target}.XXXXXX") || return 1
+        awk '
+            /^# termux-xfce-gpu / { held = $0 "\n"; in_gpu = 1; next }
+            in_gpu {
+                held = held $0 "\n"
+                if ($0 == "fi") { held = ""; in_gpu = 0; next }
+                if ($0 ~ /^(if \[|    export |    unset |    #|#)/) next
+                printf "%s", held
+                held = ""
+                in_gpu = 0
+                next
+            }
+            { print }
+            END { if (in_gpu) printf "%s", held }
+        ' "$target" > "$staged" || { rm -f -- "$staged"; return 1; }
+        chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || {
+            rm -f -- "$staged"
+            return 1
+        }
     done < <(_rc_targets)
 }
 
@@ -463,8 +545,9 @@ autoload -Uz compinit && compinit
 autoload -U +X bashcompinit && bashcompinit
 
 # =============================================================================
-# 플러그인
+# 플러그인 & Powerlevel10k
 # =============================================================================
+# termux-xfce-p10k
 [[ -f ~/.zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh ]] && \
     source ~/.zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
 
@@ -472,10 +555,8 @@ autoload -U +X bashcompinit && bashcompinit
 [[ -f ~/.zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
     source ~/.zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
 
-# =============================================================================
-# Powerlevel10k
-# =============================================================================
-source ~/powerlevel10k/powerlevel10k.zsh-theme
+[[ -f ~/powerlevel10k/powerlevel10k.zsh-theme ]] && \
+    source ~/powerlevel10k/powerlevel10k.zsh-theme
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 
 # =============================================================================
@@ -494,7 +575,8 @@ ZSHRC
     source ~/.zsh/plugins/zsh-autosuggestions/zsh-autosuggestions.zsh
 [[ -f ~/.zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh ]] && \
     source ~/.zsh/plugins/zsh-syntax-highlighting/zsh-syntax-highlighting.zsh
-source ~/powerlevel10k/powerlevel10k.zsh-theme
+[[ -f ~/powerlevel10k/powerlevel10k.zsh-theme ]] && \
+    source ~/powerlevel10k/powerlevel10k.zsh-theme
 [[ ! -f ~/.p10k.zsh ]] || source ~/.p10k.zsh
 P10KBLOCK
 )
@@ -594,7 +676,42 @@ CONFIG="$HOME/.config/termux-xfce/config"
 _PRUN_RUNTIME_ENV="${PRUN_RUNTIME:-}"
 _PRUN_DISTRO_ENV="${PRUN_DISTRO:-}"
 _PRUN_USER_ENV="${PRUN_USER:-}"
-[ -f "$CONFIG" ] && source "$CONFIG"
+_prun_read_cfg() {
+    awk -v key="$1" '
+        BEGIN { val = ""; found = 0 }
+        {
+            line = $0; sub(/\r$/, "", line); sub(/^[[:space:]]+/, "", line)
+            if (line ~ /^#/ || line == "") next
+            sub(/^export[[:space:]]+/, "", line)
+            if (line !~ ("^" key "[[:space:]]*=")) next
+            sub("^" key "[[:space:]]*=[[:space:]]*", "", line)
+            if (line ~ /^"/) { sub(/^"/, "", line); if (match(line, /"/)) line = substr(line, 1, RSTART - 1) }
+            else if (line ~ /^\x27/) { sub(/^\x27/, "", line); if (match(line, /\x27/)) line = substr(line, 1, RSTART - 1) }
+            else { sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line) }
+            val = line; found = 1
+        }
+        END { if (found) printf "%s\n", val; else exit 1 }
+    ' "$CONFIG" 2>/dev/null
+}
+if [ -f "$CONFIG" ]; then
+    if _v=$(_prun_read_cfg PROOT_DISTRO); then
+        case "$_v" in ubuntu|archlinux|"") PROOT_DISTRO="$_v" ;; *) PROOT_DISTRO="" ;; esac
+    fi
+    if _v=$(_prun_read_cfg PROOT_USER); then
+        [[ "$_v" =~ ^[a-zA-Z_][a-zA-Z0-9_-]*$ ]] && PROOT_USER="$_v" || PROOT_USER=""
+    fi
+    if _v=$(_prun_read_cfg PROOT_SHELL); then
+        case "$_v" in bash|zsh) PROOT_SHELL="$_v" ;; esac
+    fi
+    if _v=$(_prun_read_cfg PRUN_RUNTIME); then
+        case "$_v" in proot|chroot-ng) PRUN_RUNTIME="$_v" ;; esac
+    fi
+    if [ -z "${PROOT_ROOTFS_BASE:-}" ] && _v=$(_prun_read_cfg PROOT_ROOTFS_BASE); then
+        [[ "$_v" = /* ]] && PROOT_ROOTFS_BASE="$_v"
+    fi
+    unset _v
+fi
+unset -f _prun_read_cfg
 # 실행 시 지정한 PRUN_RUNTIME이 config 값보다 우선한다. 기본은 proot(-distro).
 PRUN_RUNTIME="${_PRUN_RUNTIME_ENV:-${PRUN_RUNTIME:-proot}}"
 
@@ -655,11 +772,29 @@ export DISPLAY="${DISPLAY:-:0.0}"
 # proot는 proot-distro sysdata로 /proc/stat을 받고, 기기 정보만 바인드한다.
 # /proc/net은 self/net 심볼릭 링크라 /proc/net/dev 파일 바인드는 적용되지 않는다 — 디렉터리째 가린다
 # (원래 안의 파일은 모두 막혀 있다). 네트워크 카운터는 hostinfo_net이 proc_net/dev에 쓴다
-HOSTINFO="$PREFIX/tmp/termux-xfce-hostinfo"
+HOSTINFO="${HOSTINFO_DIR:-$PREFIX/tmp/termux-xfce-hostinfo}"
 HOSTINFO_BINDS=()
-if command -v termux-xfce-hostinfo >/dev/null 2>&1 && termux-xfce-hostinfo start >/dev/null 2>&1; then
-    HOSTINFO_BINDS=("$HOSTINFO/cpuinfo:/proc/cpuinfo" "$HOSTINFO/dmi:/sys/class/dmi/id"
-        "$HOSTINFO/dmi:/sys/devices/virtual/dmi/id" "$HOSTINFO/proc_net:/proc/net")
+if command -v termux-xfce-hostinfo >/dev/null 2>&1; then
+    mkdir -p "$HOSTINFO/holders" 2>/dev/null || true
+    _prun_st=""
+    if [ -r "/proc/$$/stat" ]; then
+        IFS= read -r _prun_stat < "/proc/$$/stat" || _prun_stat=""
+        IFS=' ' read -ra _prun_fields <<< "${_prun_stat##*) }"
+        _prun_st="${_prun_fields[19]:-}"
+    fi
+    printf '%s\n' "$_prun_st" > "$HOSTINFO/holders/$$" 2>/dev/null || true
+    unset _prun_stat _prun_fields _prun_st
+    if termux-xfce-hostinfo start >/dev/null 2>&1; then
+        HOSTINFO_BINDS=("$HOSTINFO/cpuinfo:/proc/cpuinfo" "$HOSTINFO/dmi:/sys/class/dmi/id"
+            "$HOSTINFO/dmi:/sys/devices/virtual/dmi/id" "$HOSTINFO/proc_net:/proc/net")
+    else
+        rm -f "$HOSTINFO/holders/$$" 2>/dev/null || true
+    fi
+fi
+
+_GUEST_SHELL="${PROOT_SHELL:-bash}"
+if [ "$_GUEST_SHELL" != bash ] && [ ! -x "$ROOTFS/bin/$_GUEST_SHELL" ] && [ ! -x "$ROOTFS/usr/bin/$_GUEST_SHELL" ]; then
+    _GUEST_SHELL=bash
 fi
 
 # PRUN_RUNTIME=chroot-ng: ptrace 없는 chroot-ng(App Installer 'chroot_ng')로 같은 rootfs를 실행한다.
@@ -677,17 +812,26 @@ if [ "$PRUN_RUNTIME" = chroot-ng ]; then
     CNG=("$CHROOT_NG" --shared-proc --fake-id="$GUEST_UID:$GUEST_GID" -w "$GUEST_HOME"
         -b "$PREFIX:$PREFIX" -b "$PREFIX/tmp:/tmp" -b /sys:/sys
         -E HOME="$GUEST_HOME" -E USER="$USER_NAME" -E LOGNAME="$USER_NAME"
+        -E TERM="${TERM:-xterm-256color}"
         -E PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:/usr/local/games:/usr/games
         -E DISPLAY="$DISPLAY" -E PULSE_SERVER=127.0.0.1 -E MOZ_FAKE_NO_SANDBOX=1)
+    for _ev in GALLIUM_HUD MESA_LOADER_DRIVER_OVERRIDE TU_DEBUG ZINK_DESCRIPTORS LIBGL_ALWAYS_SOFTWARE; do
+        [ -n "${!_ev:-}" ] && CNG+=(-E "$_ev=${!_ev}")
+    done
     for p in /dev/kgsl-3d0 /dev/dma_heap /sdcard /storage; do
         [ -e "$p" ] && CNG+=(-b "$p:$p")
     done
     for p in "${HOSTINFO_BINDS[@]}"; do CNG+=(-b "$p"); done
     # chroot-ng는 netlink를 에뮬레이션해 인터페이스가 보이는데 Android은 /sys/class/net 통계를 막는다(btop은 그
     # 권한 오류로 죽는다). hostinfo_net이 netstats 서비스 값으로 채우는 디렉터리로 가린다 (proot는 인터페이스가 안 보여 무관)
-    [ ${#HOSTINFO_BINDS[@]} -gt 0 ] && CNG+=(-b "$HOSTINFO/stat:/proc/stat" -b "$HOSTINFO/net:/sys/class/net")
+    [ ${#HOSTINFO_BINDS[@]} -gt 0 ] && CNG+=(
+        -b "$HOSTINFO/stat:/proc/stat"
+        -b "$HOSTINFO/uptime:/proc/uptime"
+        -b "$HOSTINFO/loadavg:/proc/loadavg"
+        -b "$HOSTINFO/net:/sys/class/net"
+    )
     if [ $# -eq 0 ]; then
-        exec "${CNG[@]}" "$ROOTFS" /usr/bin/env "${PROOT_SHELL:-bash}" --login
+        exec "${CNG[@]}" "$ROOTFS" /usr/bin/env "$_GUEST_SHELL" --login
     fi
     exec "${CNG[@]}" "$ROOTFS" /usr/bin/env bash --login -c 'exec "$@"' prun "$@"
 fi
@@ -698,7 +842,7 @@ for p in "${HOSTINFO_BINDS[@]}"; do PD_BINDS+=(--bind "$p"); done
 # 인자 없으면 PROOT_SHELL(config) 기반 인터랙티브 로그인 셸 실행
 if [ $# -eq 0 ]; then
     exec proot-distro login "$DISTRO" --user "$USER_NAME" --shared-tmp "${PD_BINDS[@]}" \
-        -- env -u LD_PRELOAD DISPLAY="$DISPLAY" "${PROOT_SHELL:-bash}" --login
+        -- env -u LD_PRELOAD DISPLAY="$DISPLAY" "$_GUEST_SHELL" --login
 else
     exec proot-distro login "$DISTRO" --user "$USER_NAME" --shared-tmp "${PD_BINDS[@]}" \
         -- env -u LD_PRELOAD DISPLAY="$DISPLAY" bash --login -c 'exec "$@"' prun "$@"
@@ -733,6 +877,7 @@ _setup_hostinfo() {
 #   exec   Termux 네이티브 프로그램(htop·btop 등)에 훅을 붙여 실행한다 (훅이 없고 clang이 있으면 먼저 빌드)
 # proot·chroot-ng 게스트도, exec로 띄운 프로그램도 없으면 스스로 종료한다.
 # HOSTINFO_DIR / HOSTINFO_CPU_ROOT / HOSTINFO_UPTIME은 테스트용 경로 재지정이다.
+export LC_NUMERIC=C
 OUT="${HOSTINFO_DIR:-$PREFIX/tmp/termux-xfce-hostinfo}"
 CPU_ROOT="${HOSTINFO_CPU_ROOT:-/sys/devices/system/cpu}"
 UPTIME="${HOSTINFO_UPTIME:-/system/bin/uptime}"   # sysinfo(2) 기반이라 앱에서도 동작
@@ -843,6 +988,7 @@ _tick() {
     stat="cpu  $tb 0 0 $ti 0 0 0 0 0 0"$'\n'"${lines}intr 0"$'\n'"ctxt 0"$'\n'"btime $BTIME"$'\n'
     stat+="processes 0"$'\n'"procs_running 1"$'\n'"procs_blocked 0"$'\n'"softirq 0 0 0 0 0 0 0 0 0 0 0"$'\n'
     up=$(( now / 10000 - BTIME * 100 ))
+    (( up < 0 )) && up=0
     printf -v up '%d.%02d %d.%02d' $(( up / 100 )) $(( up % 100 )) $(( ti / 100 )) $(( ti % 100 ))
 
     _put "$OUT/stat" "$stat"
@@ -858,15 +1004,35 @@ _tick() {
     done
 }
 
-# exec로 띄운 프로그램은 holders/에 PID를 남긴다 (exec 뒤에도 PID가 그대로다)
+_pid_starttime() {
+    local stat_line
+    local -a fields
+    [ -r "/proc/$1/stat" ] || return 1
+    IFS= read -r stat_line < "/proc/$1/stat" 2>/dev/null || return 1
+    IFS=' ' read -ra fields <<< "${stat_line##*) }"
+    [ "${fields[0]:-}" != Z ] && [ -n "${fields[19]:-}" ] || return 1
+    printf '%s' "${fields[19]}"
+}
+
+# exec·prun으로 띄운 프로그램은 holders/에 PID(및 starttime)를 남긴다 (exec 뒤에도 PID가 그대로다).
+# 조기 반환하지 않고 죽은/재사용된 holder 파일을 매번 모두 정리한다.
 _guests_alive() {
-    local h
-    pgrep -f "^$PREFIX/bin/(proot|chroot-ng)( |$)" >/dev/null 2>&1 && return 0
+    local h hpid saved_st cur_st alive=1
     for h in "$OUT"/holders/*; do
         [ -e "$h" ] || continue
-        [ -d "/proc/${h##*/}" ] && return 0
+        hpid="${h##*/}"
+        if [[ "$hpid" =~ ^[0-9]+$ ]] && cur_st=$(_pid_starttime "$hpid"); then
+            saved_st=""
+            IFS= read -r saved_st < "$h" 2>/dev/null || saved_st=""
+            if [ -z "$saved_st" ] || [ "$saved_st" = "$cur_st" ]; then
+                alive=0
+                continue
+            fi
+        fi
         rm -f "$h"
     done
+    [ "$alive" -eq 0 ] && return 0
+    pgrep -f "^$PREFIX/bin/(proot|chroot-ng)( |$)" >/dev/null 2>&1 && return 0
     return 1
 }
 
@@ -905,7 +1071,7 @@ _build_one() {
 
 # 네트워크 도우미는 네트워크 통계만 채우므로 만들지 못해도 훅의 결과만 돌려준다
 _build() {
-    _build_one "$NETSRC" "$NETBIN"
+    _build_one "$NETSRC" "$NETBIN" -ldl
     _build_one "$SRC" "$SHIM" -shared -fPIC -ldl
 }
 
@@ -918,7 +1084,7 @@ case "${1:-start}" in
         [ -x "$NETBIN" ] && mkdir -p "$OUT/net" "$OUT/proc_net" && "$NETBIN" "$OUT"
         _running && exit 0
         _static_files && _init && _tick || exit 1
-        nohup "$0" run </dev/null >/dev/null 2>&1 &
+        nohup "${BASH:-bash}" "$0" run </dev/null >/dev/null 2>&1 &
         ;;
     run)
         echo $$ > "$OUT/pid"
@@ -941,11 +1107,19 @@ case "${1:-start}" in
         [ $# -gt 0 ] || { echo "사용법: termux-xfce-hostinfo exec 명령 [인자...]" >&2; exit 2; }
         # 설치 뒤에 clang이 생겼으면 여기서 처음 한 번 빌드한다(1~2초). 만들 수 없으면 훅 없이 그대로 실행한다
         _build >/dev/null 2>&1
-        # 데몬보다 PID를 먼저 남겨 바로 끝나지 않게 한다
-        if [ -s "$SHIM" ] && mkdir -p "$OUT/holders" && : > "$OUT/holders/$$" && "$0" start >/dev/null 2>&1; then
+        # 데몬보다 PID+starttime을 먼저 남겨 바로 끝나지 않게 한다
+        if [ -s "$SHIM" ] && mkdir -p "$OUT/holders" &&
+           printf '%s\n' "$(_pid_starttime "$$" 2>/dev/null || true)" > "$OUT/holders/$$" &&
+           "${BASH:-bash}" "$0" start >/dev/null 2>&1; then
             export TERMUX_XFCE_HOSTINFO="$OUT" LD_PRELOAD="$SHIM${LD_PRELOAD:+:$LD_PRELOAD}"
             # Termux btop은 root가 아니면 바로 끝낸다 — 훅이 root로 보이게 하고 막힌 입력을 채운다
-            [ "${1##*/}" = btop ] && export TERMUX_XFCE_HOSTINFO_BTOP=1
+            if [ "${1##*/}" = btop ]; then
+                export TERMUX_XFCE_HOSTINFO_BTOP=1
+            else
+                unset TERMUX_XFCE_HOSTINFO_BTOP
+            fi
+        else
+            rm -f "$OUT/holders/$$" 2>/dev/null || true
         fi
         exec "$@"
         ;;
@@ -988,7 +1162,7 @@ _build_hostinfo_proc() {
         ui_info "$(msg "clang is not installed; the native htop hook will be built the first time htop runs after clang is installed." "clang이 없어 네이티브 htop 훅은 clang이 설치된 뒤 처음 htop을 실행할 때 빌드됩니다.")"
         return 0
     fi
-    "$PREFIX/bin/termux-xfce-hostinfo" build ||
+    "${BASH:-bash}" "$PREFIX/bin/termux-xfce-hostinfo" build ||
         { ui_warn "$(msg "Failed to build the /proc hook for native htop (hostinfo_proc.so)." "네이티브 htop용 /proc 훅(hostinfo_proc.so) 빌드에 실패했습니다.")"; return 1; }
 }
 
@@ -1017,7 +1191,11 @@ if command -v notify-send >/dev/null 2>&1; then
         >/dev/null 2>&1 &
 fi
 
-exec prun "$@"
+if [ -x /data/data/com.termux/files/usr/bin/bash ]; then
+    exec prun "$@"
+fi
+_prun_bin=$(command -v prun 2>/dev/null) || { echo "[ERROR] prun 명령을 찾을 수 없습니다." >&2; exit 127; }
+exec "${BASH:-bash}" "$_prun_bin" "$@"
 EOF
 
     chmod +x "$bin"
@@ -1144,26 +1322,59 @@ _setup_clipboard_sync() {
     cat > "$bin" << 'SYNCEOF'
 #!/data/data/com.termux/files/usr/bin/bash
 # Android ↔ X11 클립보드 양방향 동기화 데몬
-PREV_ANDROID="" PREV_X11=""
+_run_timed() {
+    local secs="$1" cmd="$2"
+    shift 2
+    if [ "$(type -t "$cmd" 2>/dev/null)" = file ] && command -v timeout >/dev/null 2>&1; then
+        timeout "$secs" "$cmd" "$@"
+    else
+        "$cmd" "$@"
+    fi
+}
+
+_MAX_CLIP_BYTES=1048576
+PREV_ANDROID="" PREV_X11="" _X11_DEAD=0
 while true; do
     sleep 2
-    ANDROID=$(termux-clipboard-get 2>/dev/null) || continue
-    if ! X11=$(DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -o 2>/dev/null); then
-        if DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -t TARGETS -o >/dev/null 2>&1; then
+    if declare -F xdotool >/dev/null 2>&1 ||
+       { [ "$(type -t xclip 2>/dev/null)" = file ] && [ "$(type -t xdotool 2>/dev/null)" = file ]; }; then
+        if ! DISPLAY="${DISPLAY:-:0}" _run_timed 2 xdotool getdisplaygeometry >/dev/null 2>&1; then
+            _X11_DEAD=$((_X11_DEAD + 1))
+            [ "$_X11_DEAD" -ge 3 ] && exit 0
+            continue
+        fi
+        _X11_DEAD=0
+    fi
+    ANDROID=$(_run_timed 5 termux-clipboard-get 2>/dev/null) || continue
+    # Android 10+ 백그라운드 포커스 제한 시 빈 응답이 돌아와 X11 클립보드를 비우는 현상 방지
+    if [ -z "$ANDROID" ]; then
+        ANDROID="$PREV_ANDROID"
+    fi
+    if ! X11=$(DISPLAY="${DISPLAY:-:0}" _run_timed 5 xclip -selection clipboard -t UTF8_STRING -o 2>/dev/null) &&
+       ! X11=$(DISPLAY="${DISPLAY:-:0}" _run_timed 5 xclip -selection clipboard -o 2>/dev/null); then
+        if DISPLAY="${DISPLAY:-:0}" _run_timed 5 xclip -selection clipboard -t TARGETS -o >/dev/null 2>&1; then
             # The owner offers no text (a copied image, for example). Keep it
             # until Android receives a newer copy.
             X11="$PREV_X11"
         else
             # A fresh X11 session has no selection owner. Seed it from Android
             # instead of waiting for an X11 application to copy something first.
-            printf '%s' "$ANDROID" | DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -i 2>/dev/null || continue
+            if [ -n "$ANDROID" ] && [ "${#ANDROID}" -le "$_MAX_CLIP_BYTES" ]; then
+                printf '%s' "$ANDROID" | DISPLAY="${DISPLAY:-:0}" _run_timed 5 xclip -selection clipboard -i 2>/dev/null || continue
+            fi
             X11="$ANDROID"
         fi
     fi
-    if [ "$ANDROID" != "$PREV_ANDROID" ] && [ "$ANDROID" != "$X11" ]; then
-        printf '%s' "$ANDROID" | DISPLAY="${DISPLAY:-:0}" xclip -selection clipboard -i 2>/dev/null || continue
-    elif [ "$X11" != "$PREV_X11" ] && [ "$X11" != "$ANDROID" ]; then
-        termux-clipboard-set "$X11" 2>/dev/null || continue
+    if [ -n "$ANDROID" ] && [ "$ANDROID" != "$PREV_ANDROID" ] && [ "$ANDROID" != "$X11" ]; then
+        if [ "${#ANDROID}" -le "$_MAX_CLIP_BYTES" ]; then
+            printf '%s' "$ANDROID" | DISPLAY="${DISPLAY:-:0}" _run_timed 5 xclip -selection clipboard -i 2>/dev/null || continue
+        fi
+        X11="$ANDROID"
+    elif [ -n "$X11" ] && [ "$X11" != "$PREV_X11" ] && [ "$X11" != "$ANDROID" ]; then
+        if [ "${#X11}" -le "$_MAX_CLIP_BYTES" ]; then
+            printf '%s' "$X11" | _run_timed 5 termux-clipboard-set 2>/dev/null || continue
+        fi
+        ANDROID="$X11"
     fi
     PREV_ANDROID="$ANDROID" PREV_X11="$X11"
 done
@@ -1210,9 +1421,25 @@ _setup_conky_autostart() {
     mkdir -p "${bin%/*}"
     cat > "$bin" << 'CONKY'
 #!/data/data/com.termux/files/usr/bin/bash
-[ ! -r "$HOME/.config/termux-xfce/config" ] || . "$HOME/.config/termux-xfce/config"
-[ -n "${PROOT_DISTRO:-}" ] || exit 0
-base="$PREFIX/var/lib/proot-distro"
+if [ -r "$HOME/.config/termux-xfce/config" ]; then
+    PROOT_DISTRO=$(awk '
+        BEGIN { val = ""; found = 0 }
+        {
+            line = $0; sub(/\r$/, "", line); sub(/^[[:space:]]+/, "", line)
+            if (line ~ /^#/ || line == "") next
+            sub(/^export[[:space:]]+/, "", line)
+            if (line !~ /^PROOT_DISTRO[[:space:]]*=/) next
+            sub(/^PROOT_DISTRO[[:space:]]*=[[:space:]]*/, "", line)
+            if (line ~ /^"/) { sub(/^"/, "", line); if (match(line, /"/)) line = substr(line, 1, RSTART - 1) }
+            else if (line ~ /^\x27/) { sub(/^\x27/, "", line); if (match(line, /\x27/)) line = substr(line, 1, RSTART - 1) }
+            else { sub(/[[:space:]]+#.*$/, "", line); sub(/[[:space:]]+$/, "", line) }
+            val = line; found = 1
+        }
+        END { if (found) print val }
+    ' "$HOME/.config/termux-xfce/config" 2>/dev/null)
+fi
+case "${PROOT_DISTRO:-}" in ubuntu|archlinux) ;; *) exit 0 ;; esac
+base="${PROOT_ROOTFS_BASE:-$PREFIX/var/lib/proot-distro}"
 [ -d "$base/containers/$PROOT_DISTRO/rootfs" ] || [ -d "$base/installed-rootfs/$PROOT_DISTRO" ] || exit 0
 [ $# -gt 0 ] || set -- -c .config/conky/Alterf/Alterf.conf
 exec prun conky "$@"

@@ -17,11 +17,8 @@ bash tests/run_tests.sh
 bash tests/run_tests.sh install_matrix
 bash tests/run_tests.sh display_wayland modern_install
 
-# App Installer 자체 스위트 (전체 러너 없음 — 실기기 전용 *_real.sh 제외)
-for f in app-installer/tests/test_*.sh; do
-    case "$f" in *_real.sh) continue ;; esac
-    bash "$f" || exit 1
-done
+# App Installer 자체 스위트 (실기기 전용 *_real.sh 자동 제외)
+bash app-installer/tests/run_tests.sh
 ```
 
 스위트 이름과 실행 목록은 [run_tests.sh](run_tests.sh)가 관리합니다. App Installer
@@ -54,7 +51,7 @@ done
 | 셸 설정 병합 | 기존 `zsh`, 키가 빠진 구형 설정, 명시적 `PROOT_SHELL=zsh` | 기존 값 보존, 누락 시 `bash`, 명시한 값 우선 |
 | 런타임 설정 보존 | 기존 `PRUN_RUNTIME=chroot-ng`, 미설정 환경 | 기존 `PRUN_RUNTIME` 유지, 미설정 시 기록하지 않음 |
 | 디스플레이 보존 | 기존 Wayland 설정에서 `--proot-only` | 저장된 `DISPLAY_SERVER` 유지 |
-| Wayland 순서 | `--display wayland --no-proot` | 하드웨어 사전 검사 → XFCE 패키지 → native 런타임 → 런처 → APK 순서 |
+| Wayland 순서 | `--display wayland --no-proot` | 하드웨어 사전 검사 → native 런타임 → XFCE 패키지 → 런처 → APK 순서 |
 | Wayland 거부 | 하드웨어 사전 검사 실패 | 패키지·런타임·APK 설치 시작 안 함 |
 
 정확한 개별 사례는 `test_install_matrix.sh`의 `it` 선언을 확인합니다. 특히
@@ -88,10 +85,11 @@ GPU 설정 정리와 컨테이너 Turnip 검사, 생성된 GUI 런처의 인자 
 호스트 ICD 경로(`VK_ICD_FILENAMES`)를 지정하는 구형 방식이므로 `gpu_proot`의 컨테이너
 드라이버 검사를 대신하지 않습니다.
 
-`batch_test_appinstaller.sh`는 실패 건수가 있어도 0으로 종료하므로 로그의
-`PASS`/`FAIL`/`SKIP`을 확인해야 합니다. `autopilot.sh`는 `install.sh` 실패만
-종료 코드(`OVERALL_RC`)에 반영하며 앱 배치·teardown 실패(`|| true`)는 반영하지
-않으므로 종료 코드만으로 전체 성공을 판정하지 않습니다.
+`batch_test_appinstaller.sh`는 컨테이너 내 `/etc/profile.d/gpu-accel.sh` 및 Turnip ICD를
+확인하고 실패 건수가 있으면(`FAIL > 0`) 0이 아닌 코드로 종료합니다. `autopilot.sh`는
+실제 컨테이너 파괴를 막기 위해 `AUTOPILOT_DESTROY=1`이 설정된 경우에만 실행되며,
+실행 전 `~/.config/termux-xfce/config`를 백업해 종료 시 복원하고 앱 배치나 teardown
+실패도 종료 코드(`OVERALL_RC`)에 반영합니다.
 
 실기기에서는 입력기 전환, X11·Wayland 스크린샷, 컨테이너 Turnip 지원, Wine GUI,
 APK 연동을 별도로 확인합니다. [App Installer 체크리스트](../app-installer/TEST_LOG.md)와

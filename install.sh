@@ -124,22 +124,8 @@ source "$SCRIPT_DIR/ports/display.sh"
 source "$SCRIPT_DIR/ports/script_builder.sh"
 
 # -----------------------------------------------------------------------------
-# 3. Output Adapter 선택 — UI
-# (DISPLAY, zenity 가용 여부로 자동 선택)
-# -----------------------------------------------------------------------------
-if [ -n "${DISPLAY:-}" ] && command -v yad &>/dev/null; then
-    source "$SCRIPT_DIR/adapters/output/ui_yad.sh"
-elif [ -n "${DISPLAY:-}" ] && command -v zenity &>/dev/null; then
-    source "$SCRIPT_DIR/adapters/output/ui_zenity.sh"
-else
-    source "$SCRIPT_DIR/adapters/output/ui_terminal.sh"
-fi
-
-# Script Builder 어댑터 — 런타임 스크립트 생성 (zenity 기반)
-source "$SCRIPT_DIR/adapters/output/script_builder_zenity.sh"
-
-# -----------------------------------------------------------------------------
-# 4. Input Adapter — CLI 인자 파싱
+# 3. Input Adapter — CLI 인자 파싱
+# UI 어댑터 선택보다 먼저 실행하여 --help 및 비대화형 실행 여부를 판별한다.
 # -----------------------------------------------------------------------------
 source "$SCRIPT_DIR/adapters/input/cli.sh"
 parse_cli_args "$@"
@@ -158,10 +144,51 @@ if ! (
 fi
 
 # -----------------------------------------------------------------------------
+# 4. Output Adapter 선택 — UI
+# 터미널 실행([ -t 0 ])이나 CLI 비대화형 실행에서는 모달 팝업이 설치를 막지 않도록
+# 터미널 어댑터를 기본으로 쓴다. GUI 어댑터는 실제 X11 소켓/디스플레이가 살아 있고
+# 표준 입력이 터미널이 아니거나 INSTALL_UI=gui가 명시된 경우에만 사용한다.
+# -----------------------------------------------------------------------------
+_x11_display_reachable() {
+    [ -n "${DISPLAY:-}" ] || return 1
+    case "$DISPLAY" in
+        :[0-9]*)
+            local dnum="${DISPLAY#:}"
+            dnum="${dnum%%.*}"
+            local xdir1="${TMPDIR:-${PREFIX:+$PREFIX/tmp}}/.X11-unix"
+            [ -S "$xdir1/X${dnum}" ] || [ -S "/tmp/.X11-unix/X${dnum}" ]
+            ;;
+        *)
+            command -v xset >/dev/null 2>&1 && timeout 2 xset q >/dev/null 2>&1
+            ;;
+    esac
+}
+
+if [ "${INSTALL_UI:-}" != terminal ] &&
+   { [ "${INSTALL_UI:-}" = gui ] || { [ "${INSTALL_NONINTERACTIVE:-false}" != true ] && [ ! -t 0 ]; }; } &&
+   _x11_display_reachable; then
+    if command -v yad &>/dev/null; then
+        source "$SCRIPT_DIR/adapters/output/ui_yad.sh"
+    elif command -v zenity &>/dev/null; then
+        source "$SCRIPT_DIR/adapters/output/ui_zenity.sh"
+    else
+        source "$SCRIPT_DIR/adapters/output/ui_terminal.sh"
+    fi
+else
+    source "$SCRIPT_DIR/adapters/output/ui_terminal.sh"
+fi
+unset -f _x11_display_reachable
+
+# Script Builder 어댑터 — 런타임 스크립트 생성 (zenity 기반)
+source "$SCRIPT_DIR/adapters/output/script_builder_zenity.sh"
+
+# -----------------------------------------------------------------------------
 # 5. Input Adapter — 빠진 값 대화형으로 채우기
 # -----------------------------------------------------------------------------
 source "$SCRIPT_DIR/adapters/input/interactive.sh"
 resolve_interactive_inputs
+# 대화형 입력 이후의 진행 로그(ui_info/ui_warn/ui_error)는 GUI 모드에서도 모달 창을 띄우지 않는다.
+export UI_NONBLOCKING_LOG=true
 
 # 실제 패키지 변경 전에 Termux 환경인지 확인한다. 테스트 훅은 호스트에서
 # dispatch를 검증해야 하므로 명시적으로 설정된 경우에만 예외로 둔다.
@@ -191,8 +218,9 @@ if [ -n "$TERMUX_XFCE_INSTALL_LOG" ] && { : >"$TERMUX_XFCE_INSTALL_LOG"; } 2>/de
         echo "# commit: $(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || echo unknown)"
         echo "# options: distro=${PROOT_DISTRO:-none} user=${PROOT_USER:-none} display=${DISPLAY_SERVER} proot_only=${PROOT_ONLY} no_conky=${SKIP_CONKY} lang=${INSTALL_LANG}"
     } >>"$TERMUX_XFCE_INSTALL_LOG"
-    # 터미널에는 색 그대로, 로그 파일에는 색 코드를 지워 남긴다
-    exec > >(tee >(sed -u 's/\x1b\[[0-9;]*[A-Za-z]//g' >>"$TERMUX_XFCE_INSTALL_LOG")) 2>&1
+    # 터미널에는 색 그대로, 로그 파일에는 색 코드를 지워 남긴다.
+    # Ctrl+C(SIGINT) 시에도 마지막 오류/정리 메시지가 로그에 플러시되도록 파이프 자식은 INT를 무시한다.
+    exec > >(trap '' INT; tee >(trap '' INT; sed -u 's/\x1b\[[0-9;]*[A-Za-z]//g' >>"$TERMUX_XFCE_INSTALL_LOG")) 2>&1
 else
     INSTALL_PROGRESS=false
     TERMUX_XFCE_INSTALL_LOG=""
@@ -296,8 +324,8 @@ if [ "${PROOT_ONLY:-false}" != "true" ]; then
     setup_termux_base
 
     _step_msg "$(msg "Installing the XFCE desktop" "XFCE 데스크탑 설치")"
-    setup_xfce_packages
     display_setup_runtime
+    setup_xfce_packages
     ui_info "$(msg "  Installing themes..." "  테마 설치...")"
     setup_xfce_theme
     ui_info "$(msg "  Installing fonts..." "  폰트 설치...")"
@@ -320,6 +348,7 @@ if [ "${PROOT_ONLY:-false}" != "true" ]; then
 
 else
     ui_info "$(msg "[--proot-only] Skipping Termux native setup — configuring the proot environment only." "[--proot-only] Termux native 설정 생략 — proot 환경만 구성합니다.")"
+    _disable_conky_autostart
 fi
 
 # -----------------------------------------------------------------------------
@@ -369,18 +398,56 @@ fi
 _cfg_file="$HOME/.config/termux-xfce/config"
 mkdir -p "$HOME/.config/termux-xfce"
 
-_existing_proot_shell=""
-_existing_display_server=""
-_existing_proot_distro=""
-_existing_proot_user=""
-_existing_prun_runtime=""
-if [ -f "$_cfg_file" ]; then
-    _existing_proot_shell=$(grep -m1 '^PROOT_SHELL=' "$_cfg_file" 2>/dev/null | cut -d= -f2- | tr -d "\"'" || true)
-    _existing_display_server=$(grep -m1 '^DISPLAY_SERVER=' "$_cfg_file" 2>/dev/null | cut -d= -f2- | tr -d "\"'" || true)
-    _existing_proot_distro=$(grep -m1 '^PROOT_DISTRO=' "$_cfg_file" 2>/dev/null | cut -d= -f2- | tr -d "\"'" || true)
-    _existing_proot_user=$(grep -m1 '^PROOT_USER=' "$_cfg_file" 2>/dev/null | cut -d= -f2- | tr -d "\"'" || true)
-    _existing_prun_runtime=$(grep -m1 '^PRUN_RUNTIME=' "$_cfg_file" 2>/dev/null | cut -d= -f2- | tr -d "\"'" || true)
+# 기존 config에서 지정 키의 마지막 할당값을 안전하게 추출한다 (source 미사용).
+# export 접두사, 따옴표, CR(\r), 인라인 주석을 제거하고 호출부에서 화이트리스트 검증한다.
+_read_cfg_key() {
+    local file="$1" key="$2"
+    [ -f "$file" ] || return 0
+    awk -v key="$key" '
+        {
+            line = $0
+            sub(/\r$/, "", line)
+            sub(/^[[:space:]]*(export[[:space:]]+)?/, "", line)
+            prefix = key "="
+            if (index(line, prefix) != 1) next
+            val = substr(line, length(prefix) + 1)
+            sub(/^[[:space:]]+/, "", val)
+            if (substr(val, 1, 1) == "\"") {
+                val = substr(val, 2)
+                q = index(val, "\"")
+                if (q > 0) val = substr(val, 1, q - 1)
+            } else if (substr(val, 1, 1) == "\047") {
+                val = substr(val, 2)
+                q = index(val, "\047")
+                if (q > 0) val = substr(val, 1, q - 1)
+            } else {
+                sub(/(^|[[:space:]])#.*$/, "", val)
+                sub(/[[:space:]]+$/, "", val)
+            }
+            found = val
+        }
+        END { if (found != "") printf "%s", found }
+    ' "$file" 2>/dev/null || true
+}
+
+_existing_proot_shell=$(_read_cfg_key "$_cfg_file" PROOT_SHELL)
+case "$_existing_proot_shell" in bash|zsh) ;; *) _existing_proot_shell="" ;; esac
+
+_existing_display_server=$(_read_cfg_key "$_cfg_file" DISPLAY_SERVER)
+case "$_existing_display_server" in x11|wayland) ;; *) _existing_display_server="" ;; esac
+
+_existing_proot_distro=$(_read_cfg_key "$_cfg_file" PROOT_DISTRO)
+case "$_existing_proot_distro" in ubuntu|archlinux) ;; *) _existing_proot_distro="" ;; esac
+
+_existing_proot_user=$(_read_cfg_key "$_cfg_file" PROOT_USER)
+if [[ ! "$_existing_proot_user" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] ||
+   [[ "$_existing_proot_user" == root || "$_existing_proot_user" == alarm ]]; then
+    _existing_proot_user=""
 fi
+
+_existing_prun_runtime=$(_read_cfg_key "$_cfg_file" PRUN_RUNTIME)
+case "$_existing_prun_runtime" in proot|chroot-ng) ;; *) _existing_prun_runtime="" ;; esac
+unset -f _read_cfg_key
 
 # PROOT_SHELL: 이번 실행에 명시된 값 > 기존 config 값 > bash
 _cfg_proot_shell="${PROOT_SHELL:-${_existing_proot_shell:-bash}}"

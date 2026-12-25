@@ -60,20 +60,37 @@ _deploy_locale_catalogs() {
         dest=$(readlink -f -- "$dest") || return 1
     fi
 
-    # 멱등성: ko 카탈로그가 이미 배치돼 있으면 스킵 (100개 이상이면 성공 설치로 간주)
-    if [ -d "$dest/ko/LC_MESSAGES" ] && \
-       [ "$(find "$dest/ko/LC_MESSAGES" -maxdepth 1 -type f | wc -l)" -gt 100 ]; then
-        return 0
+    local zip_hash=""
+    if zip_hash=$(sha256sum "$zip" 2>/dev/null); then
+        zip_hash=${zip_hash%% *}
+    fi
+
+    # 멱등성: 동일 ZIP 해시 마커가 이미 배치돼 있으면 스킵 (새 ZIP 해시가 다르면 재설치 허용).
+    # 해시 마커가 아직 없는 레거시 설치에서 해시를 구할 수 없는 경로로 호출된 경우에만 구형 개수 가드를 유지한다.
+    if [ -d "$dest/ko/LC_MESSAGES" ]; then
+        if [ -n "$zip_hash" ] && [ -r "$dest/ko/.catalog-zip.sha256" ] &&
+           [ "$(cat "$dest/ko/.catalog-zip.sha256" 2>/dev/null)" = "$zip_hash" ]; then
+            return 0
+        elif [ -z "$zip_hash" ] && [ ! -e "$dest/ko/.catalog-zip.sha256" ] &&
+             [ "$(find "$dest/ko/LC_MESSAGES" -maxdepth 1 -name '*.mo' 2>/dev/null | wc -l)" -ge 100 ]; then
+            return 0
+        fi
     fi
 
     # 압축 해제를 임시 디렉토리에서 먼저 시도 — 실패 시 기존 locale을 건드리지 않는다
     local tmp; tmp=$(mktemp -d "${TMPDIR:-/tmp}/locale_ko.XXXXXX") || return 1
-    if ! unzip -q "$zip" -d "$tmp"; then
+    if ! unzip -o -q "$zip" -d "$tmp"; then
         rm -rf "$tmp"
         ui_error "$(msg "Failed to extract the Korean locale catalogs" "한글 로케일 카탈로그 압축 해제 실패")"
         return 1
     fi
-    if ! find "$tmp/ko/LC_MESSAGES" -maxdepth 1 -type f -name '*.mo' -print -quit 2>/dev/null | grep -q .; then
+    local -a mo_files=()
+    local _mo
+    for _mo in "$tmp"/ko/LC_MESSAGES/*.mo; do
+        [ -f "$_mo" ] && [ ! -L "$_mo" ] || continue
+        mo_files+=("$_mo")
+    done
+    if [ "${#mo_files[@]}" -eq 0 ]; then
         rm -rf "$tmp"
         ui_error "$(msg "The ZIP has no Korean catalogs in ko/LC_MESSAGES/*.mo." "ZIP에 ko/LC_MESSAGES/*.mo 한글 카탈로그가 없습니다.")"
         return 1
@@ -81,14 +98,28 @@ _deploy_locale_catalogs() {
 
     # Finish both copies beside the destination before touching the active tree.
     # Existing catalogs are retained even on the first Korean locale deployment.
+    # Only regular ko/LC_MESSAGES/*.mo files are copied (ignoring symlinks or stray paths).
     mkdir -p "${dest%/*}" || { rm -rf "$tmp"; return 1; }
-    local stage previous="" keep_previous=false
+    local stage previous="" keep_previous=false _copy_ok=true
     stage=$(mktemp -d "${dest}.stage.XXXXXX") || { rm -rf "$tmp"; return 1; }
     if { [ -d "$dest" ] && ! cp -a "$dest"/. "$stage"/; } ||
-       ! cp -a "$tmp"/. "$stage"/; then
+       ! mkdir -p "$stage/ko/LC_MESSAGES"; then
+        _copy_ok=false
+    else
+        for _mo in "${mo_files[@]}"; do
+            if ! cp -p "$_mo" "$stage/ko/LC_MESSAGES/"; then
+                _copy_ok=false
+                break
+            fi
+        done
+    fi
+    if [ "$_copy_ok" != true ]; then
         rm -rf "$stage" "$tmp"
         ui_error "$(msg "Failed to deploy the Korean locale catalogs — keeping the existing catalogs." "한글 로케일 카탈로그 배치 실패 — 기존 카탈로그를 보존합니다.")"
         return 1
+    fi
+    if [ -n "$zip_hash" ]; then
+        printf '%s\n' "$zip_hash" > "$stage/ko/.catalog-zip.sha256" || { rm -rf "$stage" "$tmp"; return 1; }
     fi
     if [ -d "$dest" ]; then
         chmod --reference="$dest" "$stage" || { rm -rf "$stage" "$tmp"; return 1; }
@@ -177,9 +208,10 @@ _install_dbus_propagate_autostart() {
     mkdir -p "$HOME/.config/autostart" || return 1
     cat > "$dest" << 'EOF'
 [Desktop Entry]
+NotShowIn=KDE;
 Type=Application
 Name=Env & DBus propagate
-Exec=dbus-update-activation-environment --all
+Exec=dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_RUNTIME_DIR XDG_DATA_DIRS XDG_CONFIG_HOME LANG LANGUAGE KDE_LANG QT_LOCALE_OVERRIDE FORCE_TEXTDOMAINDIR FALLBACK_DOMAINS QT_TRANSLATIONS_PATH GTK_IM_MODULE QT_IM_MODULE XMODIFIERS PULSE_SERVER GSK_RENDERER LD_PRELOAD PATH
 X-GNOME-Autostart-enabled=true
 NoDisplay=true
 EOF

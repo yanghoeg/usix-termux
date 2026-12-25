@@ -170,14 +170,15 @@ DISTRO=ubuntu USERNAME=desktop bash install.sh
 
 CLI 옵션은 대응하는 환경변수보다 우선합니다. 배포판이나 사용자 이름이 빠지면
 추가 입력을 물을 수 있으므로 플래그를 썼다고 항상 무인 실행이 되는 것은 아닙니다.
-사용자 이름은 `[a-z_][a-z0-9_-]{0,31}` 형식이어야 합니다. `--no-proot`는
-`--proot-only`, `--distro`, `--user`와 함께 쓸 수 없습니다.
+사용자 이름은 `[a-z_][a-z0-9_-]{0,31}` 형식이어야 하며 예약 계정(`root`, `alarm`)은
+거부합니다. `--no-proot`는 `--proot-only`, `--distro`, `--user`와 함께 쓸 수 없습니다.
 
 **언어.** `--lang`이나 `INSTALL_LANG`이 없으면 `LC_ALL`/`LC_MESSAGES`/`LANG`이 `ko`로
 시작하거나 Android 시스템 언어(`getprop persist.sys.locale`, 없으면 `ro.product.locale`)가
 한국어일 때 한국어를, 그 밖에는 영어를 씁니다. `install.sh`가 출력하는 메시지와 질문, `--help`가
-대상입니다. App Installer와 설치 후 생성되는 실행 명령(`startXFCE` 대화상자, `prun` 오류 등)은
-아직 한국어로만 나옵니다.
+대상이며, Termux 셸 RC의 `LANG=ko_KR.UTF-8`도 설치 언어가 한국어(`ko`)일 때만 기록합니다
+(`--lang en`은 영어 로케일을 유지합니다). App Installer와 설치 후 생성되는 실행 명령
+(`startXFCE` 대화상자, `prun` 오류 등)은 아직 한국어로만 나옵니다.
 
 **로그와 진행 표시.** `install.sh`를 실행할 때마다 전체 출력을 `~/termux-xfce-install.log`에
 기록하며(`TERMUX_XFCE_INSTALL_LOG=""`이면 끔), 이전 실행의 로그는 덮어씁니다. 패키지마다 설치 중
@@ -401,6 +402,7 @@ gpu-info    # Adreno GPU 모델 확인
 zink        # Zink 강제 지정으로 앱 실행
 hud         # FPS 오버레이로 앱 실행
 zrunhud     # proot 앱을 Zink + FPS 오버레이로 실행
+shutdown    # Termux 사용자 프로세스 전체 강제 종료 (kill -9 -1)
 ```
 
 ## 설치 구성
@@ -473,8 +475,10 @@ sv status sshd      # 상태 확인
 sv up sshd          # 지금 바로 시작
 ```
 
-설치 시 `~/.termux/boot/start-services`가 자동 생성되며, 이 스크립트가
-`termux-wake-lock` 후 runit을 기동합니다. 파일이 이미 있으면 덮어쓰지 않습니다.
+설치 시 `~/.termux/boot/start-services`가 자동 생성되며, 활성화된 runit 서비스가 하나라도
+있을 때만 `termux-wake-lock`을 잡은 뒤 runit을 기동합니다(활성 서비스가 없을 때 불필요한
+배터리 소모를 막으며, 데스크탑 종료 시에도 활성 runit 서비스가 있으면 wake-lock을 유지합니다).
+파일이 이미 있으면 덮어쓰지 않습니다.
 
 > Android 제약상 Termux:Boot APK는 **설치 후 최소 한 번 앱을 열어야** 활성화됩니다.
 
@@ -600,6 +604,7 @@ usix-termux 저장소 폴더에서 실행합니다.
 bash tests/run_tests.sh
 bash tests/run_tests.sh install_matrix
 bash tests/run_tests.sh display_wayland modern_install
+bash app-installer/tests/run_tests.sh
 ```
 
 스위트 이름과 테스트 수는 실행기를 기준으로 확인합니다. 호스트 검사는 포트, 어댑터,

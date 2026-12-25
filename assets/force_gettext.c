@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <errno.h>
 #include <pthread.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -7,15 +8,19 @@
 #include <string.h>
 #include <stdarg.h>
 
+static __thread int TLS_IN_HOOK = 0;
+
 /* ------------ logging ------------ */
 static int want_log(void){ const char* v=getenv("FORCE_LOG"); return v && strcmp(v,"1")==0; }
 static void LOG2(const char* tag, const char* a, const char* b, const char* c){
   if(!want_log()) return;
+  int saved=errno;
   const char* p=getenv("FORCE_LOG_PATH");
   if(!p||!*p) p="/data/data/com.termux/files/usr/var/tmp/force_gettext.log";
-  FILE* f=fopen(p,"a"); if(!f) return;
+  FILE* f=fopen(p,"a"); if(!f){ errno=saved; return; }
   fprintf(f,"[%s] %s | %s | %s\n", tag, a?a:"", b?b:"", c?c:"");
   fclose(f);
+  errno=saved;
 }
 
 /* ------------ normalize ------------ */
@@ -136,17 +141,31 @@ static const KV EXACT[]={
 
 /* ===== Launcher: 정확히 2줄 + 빈 줄 ===== */
 static __thread int TLS_IS_LAUNCHER = 0;
+static const char LAUNCHER_DETAIL_TEXT[] =
+  "이 실행 아이콘은 안전하지 않은 위치에 있거나 신뢰/실행 가능한 파일로 표시되어 있지 않습니다. 이 프로그램을 신뢰하지 않으면 취소를 누르세요.\n\n";
 /* Only Thunar's untrusted-launcher warning ("The desktop file %s is in an
    insecure location ..."); other texts that mention desktop files keep theirs. */
 static const char* dyn_launcher_detail(const char* raw){
   if(!raw) return NULL;
   raw=ctx_tail(raw);
   if(strncmp(raw,"The desktop file ",17)==0 && strstr(raw," is in an insecure location")){
-    static char buf[256];
-    snprintf(buf,sizeof(buf),
-      "이 실행 아이콘은 안전하지 않은 위치에 있거나 신뢰/실행 가능한 파일로 표시되어 있지 않습니다. 이 프로그램을 신뢰하지 않으면 취소를 누르세요.\n\n");
     TLS_IS_LAUNCHER = 1;
-    return buf;
+    return LAUNCHER_DETAIL_TEXT;
+  }
+  return NULL;
+}
+
+/* 일반 텍스트 setter(창 제목·일반 라벨)용 — 대소문자/밑줄/태그를 지우는 정규화 폴백을
+   타지 않고, 허용 도메인에서 마크업이 아닌 정확 일치 문자열만 치환한다. */
+static const char* hard_override_plain_exact(const char* raw){
+  if(!raw || !*raw) return NULL;
+  if(!override_allowed_for(NULL)) return NULL;
+  const char* literal=ctx_tail(raw);
+  for(size_t i=0;i<sizeof(EXACT)/sizeof(EXACT[0]); ++i){
+    if(strcmp(literal,EXACT[i].k)==0){
+      if(EXACT[i].v == SAVE_CHANGES_MARKUP) return NULL;
+      return EXACT[i].v;
+    }
   }
   return NULL;
 }
@@ -209,7 +228,9 @@ static Cat* loadmo(const char* path){
     if(b[(size_t)ooff+olen]!='\0'||b[(size_t)toff+tlen]!='\0') continue;
     dict_put(d, b+ooff, b+toff);
   }
-  Cat* c=calloc(1,sizeof(Cat)); c->d=d; c->blob=b; c->len=L; c->be=be; return c;
+  free(b);
+  Cat* c=calloc(1,sizeof(Cat)); if(!c) return NULL;
+  c->d=d; c->blob=NULL; c->len=L; c->be=be; return c;
 }
 
 /* ------------ domain helpers ------------ */
@@ -228,7 +249,7 @@ static Cat* loaddom_locked(const char* dom){
 static Cat* loaddom(const char* dom){ if(!dom||!*dom) return NULL; pthread_mutex_lock(&g_lock); Cat* c=loaddom_locked(dom); pthread_mutex_unlock(&g_lock); return c; }
 
 static const char* dom_of(const char* d){ if(d&&*d) return d; const char* td=getenv("TEXTDOMAIN"); return (td&&*td)?td:"messages"; }
-static const char* lookup(const char* dom,const char* key){ if(!dom||!key) return NULL; Cat* c=loaddom(dom); return c?dict_get(c->d,key):NULL; }
+static const char* lookup(const char* dom,const char* key){ if(!dom||!key||!*key) return NULL; Cat* c=loaddom(dom); return c?dict_get(c->d,key):NULL; }
 static const char* fallback(const char* key){
   const char* list=getenv("FALLBACK_DOMAINS"); if(!list||!key||!*key) return NULL;
   const char* p=list; while(*p){
@@ -254,22 +275,26 @@ static const char* const CTXS[]={
 
 /* ------------ lookup core ------------ */
 static const char* try_all(const char* dom,const char* msgid){
+  if(!msgid||!*msgid) return NULL;
   if(override_allowed_for(dom)){ const char* hv=hard_override_core(msgid); if(hv) return hv; }
   const char* t=lookup(dom,msgid); if(t) return t;
 
   const char* d=strchr(msgid,'\004');
-  if(d){ const char* m=d+1; if(!t) t=lookup(dom,m); if(!t && m[0]=='_') t=lookup(dom,m+1); }
-  else if(!t && msgid[0]=='_') t=lookup(dom,msgid+1);
+  if(d){ const char* m=d+1; if(*m){ if(!t) t=lookup(dom,m); if(!t && m[0]=='_' && m[1]!='\0') t=lookup(dom,m+1); } }
+  else if(!t && msgid[0]=='_' && msgid[1]!='\0') t=lookup(dom,msgid+1);
   if(t) return t;
 
-  for(const char* const* C=CTXS; *C; ++C){
-    char* k=join_ctx(*C, d? (d+1):msgid); if(!k) continue;
-    t=lookup(dom,k); free(k); if(t) return t;
+  const char* base = d ? (d+1) : msgid;
+  if(*base){
+    for(const char* const* C=CTXS; *C; ++C){
+      char* k=join_ctx(*C, base); if(!k) continue;
+      t=lookup(dom,k); free(k); if(t) return t;
+    }
   }
 
   if(!t) t=fallback(msgid);
-  if(!t && d){ const char* m=d+1; t=fallback(m); if(!t && m[0]=='_') t=fallback(m+1); }
-  else if(!t && msgid[0]=='_') t=fallback(msgid+1);
+  if(!t && d){ const char* m=d+1; if(*m){ t=fallback(m); if(!t && m[0]=='_' && m[1]!='\0') t=fallback(m+1); } }
+  else if(!t && msgid[0]=='_' && msgid[1]!='\0') t=fallback(msgid+1);
   return t;
 }
 
@@ -335,73 +360,174 @@ static char* format_alloc(const char* fmt, va_list ap){
   return s;
 }
 
+static char* escape_percent_alloc(const char* s){
+  if(!s) return NULL;
+  size_t extra=0, len=0;
+  for(const char* p=s; *p; ++p){ ++len; if(*p=='%') ++extra; }
+  char* out=malloc(len+extra+1);
+  if(!out) return NULL;
+  char* o=out;
+  for(const char* p=s; *p; ++p){
+    *o++=*p;
+    if(*p=='%') *o++='%';
+  }
+  *o='\0';
+  return out;
+}
+
 /* ------------ gettext hooks ------------ */
 const char* g_dgettext(const char* domain,const char* msgid){
-  ensure_syms(); if(!msgid) return msgid; const char* D=dom_of(domain);
-  const char* t=try_all(D,msgid); if(t) return t; LOG2("MISS",D,NULL,msgid);
-  return rgd?rgd(domain,msgid):msgid;
+  int saved=errno;
+  ensure_syms();
+  if(!msgid || !*msgid || TLS_IN_HOOK){ errno=saved; return (msgid && rgd)?rgd(domain,msgid):msgid; }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(domain);
+  const char* t=try_all(D,msgid);
+  if(!t) LOG2("MISS",D,NULL,msgid);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=rgd?rgd(domain,msgid):msgid;
+  errno=saved;
+  return res;
 }
 const char* g_dcgettext(const char* domain,const char* msgid,int category){
-  ensure_syms(); (void)category; if(!msgid) return msgid; const char* D=dom_of(domain);
-  const char* t=try_all(D,msgid); if(t) return t; LOG2("MISS",D,NULL,msgid);
-  return rgdc?rgdc(domain,msgid,category):msgid;
+  int saved=errno;
+  ensure_syms(); (void)category;
+  if(!msgid || !*msgid || TLS_IN_HOOK){ errno=saved; return (msgid && rgdc)?rgdc(domain,msgid,category):msgid; }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(domain);
+  const char* t=try_all(D,msgid);
+  if(!t) LOG2("MISS",D,NULL,msgid);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=rgdc?rgdc(domain,msgid,category):msgid;
+  errno=saved;
+  return res;
 }
 const char* g_dpgettext2(const char* domain,const char* context,const char* msgid){
-  ensure_syms(); if(!msgid) return msgid;
+  int saved=errno;
+  ensure_syms();
+  if(!msgid || !*msgid || TLS_IN_HOOK){ errno=saved; return (msgid && rgdp2)?rgdp2(domain,context,msgid):msgid; }
+  TLS_IN_HOOK=1;
+  const char* t=NULL;
   if(override_allowed_for(domain)){
     /* Hard overrides match the message body; context belongs to catalog lookup. */
-    const char* hv=hard_override_core(msgid); if(hv) return hv;
+    t=hard_override_core(msgid);
   }
-  const char* D=dom_of(domain);
-  if(context&&*context){
-    char* k=join_ctx(context,msgid);
-    if(k){ const char* t=lookup(D,k); if(!t) t=fallback(k); free(k); if(t) return t; }
+  if(!t){
+    const char* D=dom_of(domain);
+    if(context&&*context){
+      char* k=join_ctx(context,msgid);
+      if(k){ t=lookup(D,k); if(!t) t=fallback(k); free(k); }
+    }
+    if(!t) t=lookup(D,msgid);
+    if(!t&&msgid[0]=='_'&&msgid[1]!='\0') t=lookup(D,msgid+1);
+    if(!t) t=fallback(msgid);
+    if(!t&&msgid[0]=='_'&&msgid[1]!='\0') t=fallback(msgid+1);
   }
-  const char* t=lookup(D,msgid); if(!t&&msgid[0]=='_') t=lookup(D,msgid+1);
-  if(!t) t=fallback(msgid);
-  if(!t&&msgid[0]=='_') t=fallback(msgid+1);
-  return t ? t : (rgdp2?rgdp2(domain,context,msgid):msgid);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=rgdp2?rgdp2(domain,context,msgid):msgid;
+  errno=saved;
+  return res;
 }
 
 const char* gettext(const char* m){
-  ensure_syms(); if(!m) return m; const char* D=dom_of(NULL);
-  const char* t=try_all(D,m); return t? t : (r_gettext? r_gettext(m):m);
+  int saved=errno;
+  ensure_syms();
+  if(!m || !*m || TLS_IN_HOOK){ errno=saved; return (m && r_gettext)?r_gettext(m):m; }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(NULL);
+  const char* t=try_all(D,m);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_gettext? r_gettext(m):m;
+  errno=saved;
+  return res;
 }
 const char* dgettext(const char* d,const char* m){
-  ensure_syms(); if(!m) return m; const char* D=dom_of(d);
-  const char* t=try_all(D,m); return t? t : (r_dgettext? r_dgettext(d,m):m);
+  int saved=errno;
+  ensure_syms();
+  if(!m || !*m || TLS_IN_HOOK){ errno=saved; return (m && r_dgettext)?r_dgettext(d,m):m; }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(d);
+  const char* t=try_all(D,m);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_dgettext? r_dgettext(d,m):m;
+  errno=saved;
+  return res;
 }
 const char* dcgettext(const char* d,const char* m,int c){
-  ensure_syms(); (void)c; if(!m) return m; const char* D=dom_of(d);
-  const char* t=try_all(D,m); return t? t : (r_dcgettext? r_dcgettext(d,m,c):m);
+  int saved=errno;
+  ensure_syms(); (void)c;
+  if(!m || !*m || TLS_IN_HOOK){ errno=saved; return (m && r_dcgettext)?r_dcgettext(d,m,c):m; }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(d);
+  const char* t=try_all(D,m);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_dcgettext? r_dcgettext(d,m,c):m;
+  errno=saved;
+  return res;
 }
 const char* ngettext(const char* s,const char* p,unsigned long n){
-  ensure_syms(); const char* D=dom_of(NULL);
-  const char* t=try_all(D,s); return t? t : (r_ngettext? r_ngettext(s,p,n):(n==1?s:p));
+  int saved=errno;
+  ensure_syms();
+  if(!s || !*s || TLS_IN_HOOK){ errno=saved; return (s && r_ngettext)? r_ngettext(s,p,n):(n==1?s:p); }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(NULL);
+  const char* t=try_all(D,s);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_ngettext? r_ngettext(s,p,n):(n==1?s:p);
+  errno=saved;
+  return res;
 }
 const char* dngettext(const char* d,const char* s,const char* p,unsigned long n){
-  ensure_syms(); const char* D=dom_of(d);
-  const char* t=try_all(D,s); return t? t : (r_dngettext? r_dngettext(d,s,p,n):(n==1?s:p));
+  int saved=errno;
+  ensure_syms();
+  if(!s || !*s || TLS_IN_HOOK){ errno=saved; return (s && r_dngettext)? r_dngettext(d,s,p,n):(n==1?s:p); }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(d);
+  const char* t=try_all(D,s);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_dngettext? r_dngettext(d,s,p,n):(n==1?s:p);
+  errno=saved;
+  return res;
 }
 const char* dcngettext(const char* d,const char* s,const char* p,unsigned long n,int c){
-  ensure_syms(); (void)c; const char* D=dom_of(d);
-  const char* t=try_all(D,s); return t? t : (r_dcngettext? r_dcngettext(d,s,p,n,c):(n==1?s:p));
+  int saved=errno;
+  ensure_syms(); (void)c;
+  if(!s || !*s || TLS_IN_HOOK){ errno=saved; return (s && r_dcngettext)? r_dcngettext(d,s,p,n,c):(n==1?s:p); }
+  TLS_IN_HOOK=1;
+  const char* D=dom_of(d);
+  const char* t=try_all(D,s);
+  TLS_IN_HOOK=0;
+  if(t){ errno=saved; return t; }
+  const char* res=r_dcngettext? r_dcngettext(d,s,p,n,c):(n==1?s:p);
+  errno=saved;
+  return res;
 }
 
 /* ------------ GTK hooks ------------ */
 static void (*real_gtk_window_set_title)(void*,const char*)=NULL;
 void gtk_window_set_title(void* win,const char* title){
   if(!real_gtk_window_set_title) real_gtk_window_set_title=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_window_set_title");
-  const char* out=title; const char* hv=hard_override_core(title); if(hv) out=hv;
+  if(!real_gtk_window_set_title) return;
+  const char* out=title; const char* hv=hard_override_plain_exact(title); if(hv) out=hv;
   real_gtk_window_set_title(win,out);
 }
 
 /* Plain dialogs retain literal text; only our known headline opts into markup. */
 void* gtk_message_dialog_new(void* parent,int flags,int type,int buttons,const char* fmt,...){
   ensure_syms();
+  if(!real_gtk_message_dialog_new) return NULL;
   if(!fmt) return real_gtk_message_dialog_new(parent,flags,type,buttons,NULL);
   va_list ap; va_start(ap,fmt); char* buf=format_alloc(fmt,ap); va_end(ap);
-  const char* out=buf?buf:""; const char* hv=hard_override_core(out); if(hv) out=hv;
+  const char* out=buf?buf:"";
+  const char* hv=override_allowed_for(NULL)?hard_override_core(out):NULL; if(hv) out=hv;
 
   void* dlg = real_gtk_message_dialog_new(parent,flags,type,buttons,"%s",out);
 
@@ -416,14 +542,16 @@ void* gtk_message_dialog_new(void* parent,int flags,int type,int buttons,const c
 
 void* gtk_message_dialog_new_with_markup(void* parent,int flags,int type,int buttons,const char* fmt,...){
   ensure_syms();
-  if(!fmt) return real_gtk_message_dialog_new_with_markup(parent,flags,type,buttons,NULL);
+  if(!fmt) return real_gtk_message_dialog_new_with_markup ? real_gtk_message_dialog_new_with_markup(parent,flags,type,buttons,NULL) : NULL;
+  if(!real_gtk_message_dialog_new) return NULL;
   /* Arguments are escaped like GTK does, so a file name holding '<' or '&'
      stays text instead of breaking the markup. */
   int escaped=r_markup_vprintf_escaped!=NULL;
   va_list ap; va_start(ap,fmt);
   char* buf=escaped? r_markup_vprintf_escaped(fmt,ap) : format_alloc(fmt,ap);
   va_end(ap);
-  const char* out=buf?buf:""; const char* hv=hard_override_core(out); if(hv) out=hv;
+  const char* out=buf?buf:"";
+  const char* hv=override_allowed_for(NULL)?hard_override_core(out):NULL; if(hv) out=hv;
 
   void* dlg = real_gtk_message_dialog_new(parent,flags,type,buttons,"%s",out);
   gtk_message_dialog_set_markup(dlg, out);
@@ -437,28 +565,43 @@ static void (*real_gtk_message_dialog_set_markup)(void*,const char*)=NULL;
 void gtk_message_dialog_set_markup(void* dlg,const char* str){
   if(!real_gtk_message_dialog_set_markup)
     real_gtk_message_dialog_set_markup=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_message_dialog_set_markup");
-  const char* out=str; const char* hv=hard_override_core(str); if(hv) out=hv;
+  if(!real_gtk_message_dialog_set_markup) return;
+  const char* out=str; const char* hv=override_allowed_for(NULL)?hard_override_core(str):NULL; if(hv) out=hv;
   real_gtk_message_dialog_set_markup(dlg,out);
 }
 static void (*real_gtk_message_dialog_format_secondary_text)(void*,const char*,...)=NULL;
 void gtk_message_dialog_format_secondary_text(void* dlg,const char* fmt,...){
   if(!real_gtk_message_dialog_format_secondary_text)
     real_gtk_message_dialog_format_secondary_text=(void(*)(void*,const char*,...))dlsym(RTLD_NEXT,"gtk_message_dialog_format_secondary_text");
+  if(!real_gtk_message_dialog_format_secondary_text) return;
   if(!fmt){ real_gtk_message_dialog_format_secondary_text(dlg,NULL); return; }
   va_list ap; va_start(ap,fmt); char* buf=format_alloc(fmt,ap); va_end(ap);
-  const char* out=buf?buf:""; const char* hv=hard_override_core(out); if(hv) out=hv;
+  const char* out=buf?buf:""; const char* hv=override_allowed_for(NULL)?hard_override_core(out):NULL; if(hv) out=hv;
   real_gtk_message_dialog_format_secondary_text(dlg,"%s",out);
   free(buf);
 }
 static void (*real_gtk_message_dialog_format_secondary_markup)(void*,const char*,...)=NULL;
 void gtk_message_dialog_format_secondary_markup(void* dlg,const char* fmt,...){
+  ensure_syms();
   if(!real_gtk_message_dialog_format_secondary_markup)
     real_gtk_message_dialog_format_secondary_markup=(void(*)(void*,const char*,...))dlsym(RTLD_NEXT,"gtk_message_dialog_format_secondary_markup");
+  if(!real_gtk_message_dialog_format_secondary_markup) return;
   if(!fmt){ real_gtk_message_dialog_format_secondary_markup(dlg,NULL); return; }
-  va_list ap; va_start(ap,fmt); char* buf=format_alloc(fmt,ap); va_end(ap);
-  const char* out=buf?buf:""; const char* hv=hard_override_core(out); if(hv) out=hv;
-  real_gtk_message_dialog_format_secondary_markup(dlg,"%s",out);
-  free(buf);
+  /* GTK3's gtk_message_dialog_format_secondary_markup calls g_markup_vprintf_escaped
+     internally, which HTML-escapes %s arguments while preserving markup in the format
+     string itself. Format with g_markup_vprintf_escaped once, then pass as a %%-escaped
+     format string so legitimate markup tags (<b>, <span>) are not double-escaped. */
+  int escaped=r_markup_vprintf_escaped!=NULL;
+  va_list ap; va_start(ap,fmt);
+  char* buf=escaped? r_markup_vprintf_escaped(fmt,ap) : format_alloc(fmt,ap);
+  va_end(ap);
+  const char* out=buf?buf:""; const char* hv=override_allowed_for(NULL)?hard_override_core(out):NULL; if(hv) out=hv;
+  char* safe_fmt=escape_percent_alloc(out);
+  if(safe_fmt){
+    real_gtk_message_dialog_format_secondary_markup(dlg,safe_fmt);
+    free(safe_fmt);
+  }
+  if(escaped && r_g_free) r_g_free(buf); else free(buf);
 }
 
 /* dialog buttons & labels/menus */
@@ -466,21 +609,23 @@ static void* (*real_gtk_dialog_add_button)(void*,const char*,int)=NULL;
 void* gtk_dialog_add_button(void* dlg,const char* text,int response){
   if(!real_gtk_dialog_add_button)
     real_gtk_dialog_add_button=(void*(*)(void*,const char*,int))dlsym(RTLD_NEXT,"gtk_dialog_add_button");
-  const char* out=text; const char* hv=hard_override_core(text); if(hv) out=hv;
+  if(!real_gtk_dialog_add_button) return NULL;
+  const char* out=text; const char* hv=override_allowed_for(NULL)?hard_override_core(text):NULL; if(hv) out=hv;
   return real_gtk_dialog_add_button(dlg,out,response);
 }
 static void (*real_gtk_dialog_add_buttons)(void*,const char*,...)=NULL;
 void gtk_dialog_add_buttons(void* dlg,const char* first,...){
   if(!real_gtk_dialog_add_buttons)
     real_gtk_dialog_add_buttons=(void(*)(void*,const char*,...))dlsym(RTLD_NEXT,"gtk_dialog_add_buttons");
+  if(!real_gtk_dialog_add_button)
+    real_gtk_dialog_add_button=(void*(*)(void*,const char*,int))dlsym(RTLD_NEXT,"gtk_dialog_add_button");
+  if(!real_gtk_dialog_add_button) return;
   va_list ap; va_start(ap,first);
   const char* texts[16]; int resps[16]; int n=0; const char* t=first;
   while(t && n<16){ int r=va_arg(ap,int); texts[n]=t; resps[n]=r; n++; t=va_arg(ap,const char*); }
   va_end(ap);
   for(int i=0;i<n;i++){
-    const char* out=texts[i]; const char* hv=hard_override_core(texts[i]); if(hv) out=hv;
-    if(!real_gtk_dialog_add_button)
-      real_gtk_dialog_add_button=(void*(*)(void*,const char*,int))dlsym(RTLD_NEXT,"gtk_dialog_add_button");
+    const char* out=texts[i]; const char* hv=override_allowed_for(NULL)?hard_override_core(texts[i]):NULL; if(hv) out=hv;
     real_gtk_dialog_add_button(dlg,out,resps[i]);
   }
 }
@@ -489,68 +634,78 @@ static void* (*real_gtk_button_new_with_label)(const char*)=NULL;
 void* gtk_button_new_with_label(const char* label){
   if(!real_gtk_button_new_with_label)
     real_gtk_button_new_with_label=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_button_new_with_label");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_button_new_with_label) return NULL;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   return real_gtk_button_new_with_label(out);
 }
 static void* (*real_gtk_button_new_with_mnemonic)(const char*)=NULL;
 void* gtk_button_new_with_mnemonic(const char* label){
   if(!real_gtk_button_new_with_mnemonic)
     real_gtk_button_new_with_mnemonic=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_button_new_with_mnemonic");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_button_new_with_mnemonic) return NULL;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   return real_gtk_button_new_with_mnemonic(out);
 }
 static void (*real_gtk_button_set_label)(void*,const char*)=NULL;
 void gtk_button_set_label(void* btn,const char* label){
   if(!real_gtk_button_set_label)
     real_gtk_button_set_label=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_button_set_label");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_button_set_label) return;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   real_gtk_button_set_label(btn,out);
 }
 static void* (*real_gtk_label_new)(const char*)=NULL;
 void* gtk_label_new(const char* str){
   if(!real_gtk_label_new) real_gtk_label_new=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_label_new");
-  const char* out=str; const char* hv=hard_override_core(str); if(hv) out=hv;
+  if(!real_gtk_label_new) return NULL;
+  const char* out=str; const char* hv=hard_override_plain_exact(str); if(hv) out=hv;
   return real_gtk_label_new(out);
 }
 static void* (*real_gtk_label_new_with_mnemonic)(const char*)=NULL;
 void* gtk_label_new_with_mnemonic(const char* str){
   if(!real_gtk_label_new_with_mnemonic)
     real_gtk_label_new_with_mnemonic=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_label_new_with_mnemonic");
-  const char* out=str; const char* hv=hard_override_core(str); if(hv) out=hv;
+  if(!real_gtk_label_new_with_mnemonic) return NULL;
+  const char* out=str; const char* hv=override_allowed_for(NULL)?hard_override_core(str):NULL; if(hv) out=hv;
   return real_gtk_label_new_with_mnemonic(out);
 }
 static void* (*real_gtk_menu_item_new_with_label)(const char*)=NULL;
 void* gtk_menu_item_new_with_label(const char* label){
   if(!real_gtk_menu_item_new_with_label)
     real_gtk_menu_item_new_with_label=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_menu_item_new_with_label");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_menu_item_new_with_label) return NULL;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   return real_gtk_menu_item_new_with_label(out);
 }
 static void* (*real_gtk_menu_item_new_with_mnemonic)(const char*)=NULL;
 void* gtk_menu_item_new_with_mnemonic(const char* label){
   if(!real_gtk_menu_item_new_with_mnemonic)
     real_gtk_menu_item_new_with_mnemonic=(void*(*)(const char*))dlsym(RTLD_NEXT,"gtk_menu_item_new_with_mnemonic");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_menu_item_new_with_mnemonic) return NULL;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   return real_gtk_menu_item_new_with_mnemonic(out);
 }
 static void (*real_gtk_menu_item_set_label)(void*,const char*)=NULL;
 void gtk_menu_item_set_label(void* mi,const char* label){
   if(!real_gtk_menu_item_set_label)
     real_gtk_menu_item_set_label=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_menu_item_set_label");
-  const char* out=label; const char* hv=hard_override_core(label); if(hv) out=hv;
+  if(!real_gtk_menu_item_set_label) return;
+  const char* out=label; const char* hv=override_allowed_for(NULL)?hard_override_core(label):NULL; if(hv) out=hv;
   real_gtk_menu_item_set_label(mi,out);
 }
 static void (*real_gtk_label_set_text)(void*,const char*)=NULL;
 void gtk_label_set_text(void* lbl,const char* str){
   if(!real_gtk_label_set_text)
     real_gtk_label_set_text=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_label_set_text");
-  const char* out=str; const char* hv=hard_override_core(str); if(hv) out=hv;
+  if(!real_gtk_label_set_text) return;
+  const char* out=str; const char* hv=hard_override_plain_exact(str); if(hv) out=hv;
   real_gtk_label_set_text(lbl,out);
 }
 static void (*real_gtk_label_set_markup)(void*,const char*)=NULL;
 void gtk_label_set_markup(void* lbl,const char* str){
   if(!real_gtk_label_set_markup)
     real_gtk_label_set_markup=(void(*)(void*,const char*))dlsym(RTLD_NEXT,"gtk_label_set_markup");
-  const char* out=str; const char* hv=hard_override_core(str); if(hv) out=hv;
+  if(!real_gtk_label_set_markup) return;
+  const char* out=str; const char* hv=override_allowed_for(NULL)?hard_override_core(str):NULL; if(hv) out=hv;
   real_gtk_label_set_markup(lbl,out);
 }

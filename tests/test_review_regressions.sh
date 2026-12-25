@@ -219,10 +219,7 @@ _test_conky_keeps_user_arguments() {
     echo 'Exec=prun conky -c .config/conky/MyTheme/mine.conf -d' > "$HOME/.config/autostart/conky.desktop"
     _setup_conky_autostart
     assert_file_contains "$HOME/.config/autostart/conky.desktop" '^Exec=termux-xfce-conky -c .config/conky/MyTheme/mine.conf -d$'
-    cat > "$PREFIX/bin/prun" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
-printf '%s\n' "$@"
-STUB
+    printf '#!%s\nprintf "%%s\\n" "$@"\n' "${BASH:-$(command -v bash)}" > "$PREFIX/bin/prun"
     chmod +x "$PREFIX/bin/prun"
     export PATH="$PREFIX/bin:$PATH"
     assert_eq $'conky\n-c\nmy theme.conf\n-d' "$(bash "$PREFIX/bin/termux-xfce-conky" -c 'my theme.conf' -d)"

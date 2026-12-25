@@ -143,7 +143,7 @@ setup_xfce_fancybash() {
 # NotShowIn=KDE also supports existing X11 launchers without XDG_CURRENT_DESKTOP.
 _migrate_autostart_not_show_in_kde() {
     local dir="$HOME/.config/autostart" f
-    for f in conky.desktop fix-x11-input.desktop org.flameshot.Flameshot.desktop nimf.desktop; do
+    for f in conky.desktop fix-x11-input.desktop org.flameshot.Flameshot.desktop nimf.desktop 00-env-dbus-propagate.desktop; do
         [ -f "$dir/$f" ] || continue
         grep -q '^NotShowIn=' "$dir/$f" 2>/dev/null && continue
         # 기존 설치본의 사용자 오버라이드는 Type 줄이 없을 수 있어 그룹 헤더에 붙인다.
@@ -434,19 +434,22 @@ _migrate_remove_actions_plugin() {
     }
 }
 
-# 기존 설치본의 dbus-propagate autostart에서 /usr/bin/env → bash 직접 호출로 전환
-# Why: Termux에는 /usr/bin/env가 없어 XFCE autostart 실행 시 절대경로 해석 실패
-#      → dbus activation 환경 전파가 완전히 무동작 상태
+# 기존 설치본의 dbus-propagate autostart를 /usr/bin/env 제거 및 최소 허용 환경변수 목록으로 전환
+# Why: --all은 API 키/토큰 등 민감한 셸 환경변수까지 세션 버스로 전파하므로
+#      데스크탑·로케일·입력기 동작에 필요한 환경변수만 명시적으로 전파한다.
+_DBUS_PROPAGATE_EXEC="dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_RUNTIME_DIR XDG_DATA_DIRS XDG_CONFIG_HOME LANG LANGUAGE KDE_LANG QT_LOCALE_OVERRIDE FORCE_TEXTDOMAINDIR FALLBACK_DOMAINS QT_TRANSLATIONS_PATH GTK_IM_MODULE QT_IM_MODULE XMODIFIERS PULSE_SERVER GSK_RENDERER LD_PRELOAD PATH"
+
 _migrate_dbus_propagate_path() {
     local desktop="$HOME/.config/autostart/00-env-dbus-propagate.desktop"
     [ -f "$desktop" ] || return 0
-    local managed="dbus-update-activation-environment --all"
-    local guarded="command -v dbus-update-activation-environment >/dev/null 2>&1 && $managed || true"
-    if grep -Fqx -e "Exec=/usr/bin/env bash -lc '$managed'" \
-                  -e "Exec=bash -lc '$managed'" \
+    local legacy="dbus-update-activation-environment --all"
+    local guarded="command -v dbus-update-activation-environment >/dev/null 2>&1 && $legacy || true"
+    if grep -Fqx -e "Exec=/usr/bin/env bash -lc '$legacy'" \
+                  -e "Exec=bash -lc '$legacy'" \
                   -e "Exec=/usr/bin/env bash -lc '$guarded'" \
-                  -e "Exec=bash -lc '$guarded'" "$desktop"; then
-        sed -i "s#^Exec=.*#Exec=$managed#" "$desktop"
+                  -e "Exec=bash -lc '$guarded'" \
+                  -e "Exec=$legacy" "$desktop"; then
+        sed -i "s#^Exec=.*#Exec=$_DBUS_PROPAGATE_EXEC#" "$desktop"
     fi
 }
 

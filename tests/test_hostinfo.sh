@@ -41,8 +41,9 @@ _setup_hostinfo_sandbox() {
     echo 0 > "$sb/cpu/cpu2/online"
 
     mkdir -p "$sb/fakebin" "${PREFIX}/var/lib/proot-distro/containers/archlinux/sysdata"
-    cat > "$sb/fakebin/getprop" << 'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
+    {
+        printf '#!%s\n' "$_BASH"
+        cat << 'EOF'
 case "$1" in
     ro.product.manufacturer) echo samsung ;;
     ro.product.model) echo SM-F956N ;;
@@ -51,16 +52,21 @@ case "$1" in
     ro.soc.model) echo SM8650 ;;
 esac
 EOF
+    } > "$sb/fakebin/getprop"
     # 네이티브 fastfetch 대역: FAKE_FASTFETCH_CPU가 없으면 실패한다
-    cat > "$sb/fakebin/fastfetch" << 'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
+    {
+        printf '#!%s\n' "$_BASH"
+        cat << 'EOF'
 [ -n "${FAKE_FASTFETCH_CPU:-}" ] || exit 1
 printf '[\n  {\n    "type": "CPU",\n    "result": {\n      "cpu": "%s",\n      "vendor": "Qualcomm"\n    }\n  }\n]\n' "$FAKE_FASTFETCH_CPU"
 EOF
-    cat > "$sb/fakebin/uptime" << 'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
+    } > "$sb/fakebin/fastfetch"
+    {
+        printf '#!%s\n' "$_BASH"
+        cat << 'EOF'
 if [ "$1" = -s ]; then echo "2026-10-01 00:00:00"; else echo " 10:00:00 up 1 day,  0 users,  load average: 1.50, 0.75, 0.25"; fi
 EOF
+    } > "$sb/fakebin/uptime"
     chmod +x "$sb/fakebin/"*
 }
 
@@ -288,13 +294,15 @@ it "훅이 대신 열 uptime·loadavg도 브리지 디렉터리에 쓴다" _test
 
 # exec 대상: 받은 환경과 자기 PID를 출력한다
 _write_env_probe() {
-    cat > "$1/fakebin/probe" << 'EOF'
-#!/data/data/com.termux/files/usr/bin/bash
+    {
+        printf '#!%s\n' "$_BASH"
+        cat << 'EOF'
 echo "pid=$$"
 echo "hostinfo=${TERMUX_XFCE_HOSTINFO-unset}"
 echo "preload=${LD_PRELOAD-}"
 echo "btop=${TERMUX_XFCE_HOSTINFO_BTOP-unset}"
 EOF
+    } > "$1/fakebin/probe"
     chmod +x "$1/fakebin/probe"
     cp "$1/fakebin/probe" "$1/fakebin/btop"
 }

@@ -34,7 +34,7 @@ if [ -r "$SESSION_STATE_DIR/display-num" ] &&
     am start --user 0 -n com.termux.x11/com.termux.x11.MainActivity 2>/dev/null || exit 1
     sleep 1
 
-    choice=$(zenity --list \
+    choice=$(GSK_RENDERER=cairo timeout 60 zenity --list --no-markup \
         --title="XFCE 세션 중복 감지" \
         --text="X11 세션이 실행 중입니다 (XFCE PID: ${_EXISTING_XFCE#-}, X11 PID: ${_EXISTING_TX11#-})." \
         --column="동작" --height=320 \
@@ -82,10 +82,11 @@ for _DTRY in 0 1 2 3; do
     # X clients. Only the session cleanup may unlink a recorded socket.
     [ ! -e "$_socket" ] && [ ! -L "$_socket" ] &&
         [ ! -e "$_lock" ] && [ ! -L "$_lock" ] || continue
-    setsid termux-x11 ":${_DTRY}" 2>/dev/null 9>&- &
+    setsid termux-x11 ":${_DTRY}" </dev/null >/dev/null 2>&1 9>&- &
     TX11_PID=$!
     if ! _record_session_pid "$SESSION_STATE_DIR/display.pid" "$TX11_PID" termux-x11 group; then
         kill "$TX11_PID" 2>/dev/null || true
+        rm -f -- "$_socket" "$_lock"
         continue
     fi
     _display_ready=false
@@ -106,6 +107,7 @@ for _DTRY in 0 1 2 3; do
         break
     fi
     _kill_pidfile "$SESSION_STATE_DIR/display.pid"
+    rm -f -- "$_socket" "$_lock"
     TX11_PID=""
 done
 
@@ -154,7 +156,7 @@ display_emit_clipboard_sync() {
 # Android ↔ X11 클립보드 동기화
 if command -v termux-clipboard-get >/dev/null 2>&1 && command -v xclip >/dev/null 2>&1; then
     _kill_pidfile "$SESSION_STATE_DIR/clipboard.pid"
-    DISPLAY="$XDISPLAY" setsid termux-clipboard-sync 9>&- &
+    DISPLAY="$XDISPLAY" setsid termux-clipboard-sync </dev/null >/dev/null 2>&1 9>&- &
     _record_session_pid "$SESSION_STATE_DIR/clipboard.pid" "$!" termux-clipboard-sync group || true
 fi
 FRAG

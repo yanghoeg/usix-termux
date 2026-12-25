@@ -104,7 +104,11 @@ _clipboard_mocks() {
     termux-clipboard-get() { cat "$REVIEW_CLIP_STATE/android"; }
     termux-clipboard-set() {
         printf 'set Android\n' >> "$REVIEW_CLIP_STATE/trace"
-        printf '%s' "$1" > "$REVIEW_CLIP_STATE/android"
+        if [ "$#" -gt 0 ]; then
+            printf '%s' "$1" > "$REVIEW_CLIP_STATE/android"
+        else
+            cat > "$REVIEW_CLIP_STATE/android"
+        fi
     }
     xclip() {
         case "${!#}" in

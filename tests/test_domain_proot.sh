@@ -81,7 +81,16 @@ _test_arch_arm64_imports_verified_archive() {
     source "$SCRIPT_DIR/../adapters/output/pkg_common_proot.sh"
     uname() { printf 'aarch64\n'; }
     python3() { [ "$*" = '-c import proot_distro' ]; }
-    wget() { printf '%s\n' "$4" > "$sb/url"; printf 'rootfs fixture\n' > "$3"; }
+    wget() {
+        local out="" url=""
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = -O ]; then out="$2"; shift 2; continue; fi
+            case "$1" in -*) ;; *) url="$1" ;; esac
+            shift
+        done
+        printf '%s\n' "$url" > "$sb/url"
+        printf 'rootfs fixture\n' > "$out"
+    }
     sha256sum() { printf '%s  %s\n' "$test_checksum" "$1"; }
     proot-distro() {
         printf '%s\n' "$@" > "$sb/args"

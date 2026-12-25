@@ -96,7 +96,10 @@ bash_prompt_command() {
 	# Which length to use
 	pwdmaxlen=$(( ( pwdmaxlen < ${#dir} ) ? ${#dir} : pwdmaxlen ))
 
-	NEW_PWD=${PWD/#$HOME/\~}
+    NEW_PWD=${PWD/#$HOME/\~}
+	NEW_PWD=${NEW_PWD//$'\e'/}
+	NEW_PWD=${NEW_PWD//$'\r'/}
+	NEW_PWD=${NEW_PWD//$'\n'/?}
 	
 	local pwdoffset=$(( ${#NEW_PWD} - pwdmaxlen ))
 
@@ -235,7 +238,7 @@ bash_prompt() {
 	############################################################################
 	
 	## CONFIGURATION: BLUE-WHITE
-	if [ "$HOSTNAME" = dell ]; then
+	if [ "${HOSTNAME:-}" = dell ]; then
 		FONT_COLOR_1=$WHITE; BACKGROUND_1=$BLUE; TEXTEFFECT_1=$BOLD
 		FONT_COLOR_2=$WHITE; BACKGROUND_2=$L_BLUE; TEXTEFFECT_2=$BOLD	
 		FONT_COLOR_3=$D_GRAY; BACKGROUND_3=$WHITE; TEXTEFFECT_3=$BOLD	
@@ -243,7 +246,7 @@ bash_prompt() {
 	fi
 	
 	## CONFIGURATION: BLACK-RED
-	if [ "$HOSTNAME" = giraff6 ]; then
+	if [ "${HOSTNAME:-}" = giraff6 ]; then
 		FONT_COLOR_1=$WHITE; BACKGROUND_1=$BLACK; TEXTEFFECT_1=$BOLD
 		FONT_COLOR_2=$WHITE; BACKGROUND_2=$D_GRAY; TEXTEFFECT_2=$BOLD
 		FONT_COLOR_3=$WHITE; BACKGROUND_3=$RED; TEXTEFFECT_3=$BOLD
@@ -257,7 +260,7 @@ bash_prompt() {
 	#PROMT_FORMAT=$RED_BOLD
 
 	## CONFIGURATION: CYAN-BLUE
-	if [ "$HOSTNAME" = sharkoon ]; then
+	if [ "${HOSTNAME:-}" = sharkoon ]; then
 		FONT_COLOR_1=$BLACK; BACKGROUND_1=$L_CYAN; TEXTEFFECT_1=$BOLD
 		FONT_COLOR_2=$WHITE; BACKGROUND_2=$L_BLUE; TEXTEFFECT_2=$BOLD
 		FONT_COLOR_3=$WHITE; BACKGROUND_3=$BLUE; TEXTEFFECT_3=$BOLD
@@ -265,7 +268,7 @@ bash_prompt() {
 	fi
 	
 	## CONFIGURATION: GRAY-SCALE
-	if [ "$HOSTNAME" = giraff ]; then
+	if [ "${HOSTNAME:-}" = giraff ]; then
 		FONT_COLOR_1=$WHITE; BACKGROUND_1=$BLACK; TEXTEFFECT_1=$BOLD
 		FONT_COLOR_2=$WHITE; BACKGROUND_2=$D_GRAY; TEXTEFFECT_2=$BOLD
 		FONT_COLOR_3=$WHITE; BACKGROUND_3=$L_GRAY; TEXTEFFECT_3=$BOLD
@@ -273,7 +276,7 @@ bash_prompt() {
 	fi
 	
 	## CONFIGURATION: GRAY-CYAN
-	if [ "$HOSTNAME" = light ]; then
+	if [ "${HOSTNAME:-}" = light ]; then
 		FONT_COLOR_1=$WHITE; BACKGROUND_1=$BLACK; TEXTEFFECT_1=$BOLD
 		FONT_COLOR_2=$WHITE; BACKGROUND_2=$D_GRAY; TEXTEFFECT_2=$BOLD
 		FONT_COLOR_3=$BLACK; BACKGROUND_3=$L_CYAN; TEXTEFFECT_3=$BOLD
@@ -367,7 +370,7 @@ bash_prompt() {
 	## WINDOW TITLE                                                           ##
 	## Prevent messed up terminal-window titles                               ##
 	############################################################################
-	case $TERM in
+	case "${TERM:-}" in
 	xterm*|rxvt*)
 		local TITLEBAR='\[\033]0;\u:${NEW_PWD}\007\]'
 		;;
@@ -382,13 +385,9 @@ bash_prompt() {
 	## BASH PROMT                                                             ##
 	## Generate promt and remove format from the rest                         ##
 	############################################################################
-	PS1="$TITLEBAR\n${PROMT_USER}${SEPARATOR_1}${PROMT_HOST}${SEPARATOR_2}${PROMT_PWD}${SEPARATOR_3}${PROMT_INPUT}"
-
-	
-
-	## For terminal line coloring, leaving the rest standard
-	none="$(tput sgr0)"
-	trap 'echo -ne "${none}"' DEBUG
+	local none
+	none="$(tput sgr0 2>/dev/null || printf '\033[0m')"
+	PS1="$TITLEBAR\n${PROMT_USER}${SEPARATOR_1}${PROMT_HOST}${SEPARATOR_2}${PROMT_PWD}${SEPARATOR_3}${PROMT_INPUT}\[${none}\]"
 }
 
 
@@ -402,7 +401,10 @@ bash_prompt() {
 ##	The contents of this variable are executed as a regular Bash command 
 ##	just before Bash displays a prompt. 
 ##	We want it to call our own command to truncate PWD and store it in NEW_PWD
-PROMPT_COMMAND=bash_prompt_command
+case ";${PROMPT_COMMAND:-};" in
+	*";bash_prompt_command;"*) ;;
+	*) PROMPT_COMMAND="bash_prompt_command${PROMPT_COMMAND:+;$PROMPT_COMMAND}" ;;
+esac
 
 ##	Call bash_promnt only once, then unset it (not needed any more)
 ##	It will set $PS1 with colors and relative to $NEW_PWD, 

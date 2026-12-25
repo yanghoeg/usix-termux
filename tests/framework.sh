@@ -194,5 +194,5 @@ make_sandbox() {
 
 cleanup_sandbox() {
     local dir="$1"
-    rm -rf "$dir"
+    command rm -rf "$dir"
 }

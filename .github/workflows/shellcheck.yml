@@ -13,5 +13,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Check shell scripts (errors only)
+        with:
+          submodules: recursive
+      - name: Check parent shell scripts (errors only)
         run: git ls-files -z '*.sh' | xargs -0 shellcheck -S error -s bash
+      - name: Check app-installer submodule shell scripts (errors only)
+        working-directory: app-installer
+        run: git ls-files -z '*.sh' | xargs -0 shellcheck -S error -s bash
+      - name: Run parent host test suites
+        run: setsid bash tests/run_tests.sh </dev/null
+      - name: Run app-installer host test suites
+        run: setsid bash app-installer/tests/run_tests.sh </dev/null

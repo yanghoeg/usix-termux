@@ -41,13 +41,14 @@ declare -A SUITES=(
     [desktop_review]="${SCRIPT_DIR}/test_desktop_review.sh"
     [review_followup]="${SCRIPT_DIR}/test_review_followup.sh"
     [review_applied_fixes]="${SCRIPT_DIR}/test_review_applied_fixes.sh"
+    [review_curated_42]="${SCRIPT_DIR}/test_review_curated_42.sh"
     [e2e_install]="${SCRIPT_DIR}/test_e2e_install.sh"
     [install_ux]="${SCRIPT_DIR}/test_install_ux.sh"
 )
 
 # 실행할 스위트 결정
 if [ $# -eq 0 ]; then
-    selected_suites=("ports" "adapters" "adapters_deb" "display_wayland" "display_lock_regressions" "input_interactive" "domain_termux" "domain_xfce" "domain_proot" "domain_locale_ko" "force_gettext" "app_installer" "prun_ld_preload" "prun_runtime" "hostinfo" "install_matrix" "e2e_install" "modern_install" "review_regressions" "review_install_fixes" "review_install_stability" "review_all_parent" "desktop_review" "review_followup" "review_applied_fixes" "install_ux")
+    selected_suites=("ports" "adapters" "adapters_deb" "display_wayland" "display_lock_regressions" "input_interactive" "domain_termux" "domain_xfce" "domain_proot" "domain_locale_ko" "force_gettext" "app_installer" "prun_ld_preload" "prun_runtime" "hostinfo" "install_matrix" "e2e_install" "modern_install" "review_regressions" "review_install_fixes" "review_install_stability" "review_all_parent" "desktop_review" "review_followup" "review_applied_fixes" "review_curated_42" "install_ux")
 else
     selected_suites=("$@")
 fi
@@ -81,7 +82,9 @@ for suite in "${selected_suites[@]}"; do
     total_fail=$(( total_fail + fail ))
     total_skip=$(( total_skip + skip ))
 
-    [ "$exit_code" -ne 0 ] && failed_suites+=("$suite")
+    if [ "$exit_code" -ne 0 ] || [ "$fail" -ne 0 ]; then
+        failed_suites+=("$suite")
+    fi
 done
 
 echo ""

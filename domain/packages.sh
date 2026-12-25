@@ -103,7 +103,7 @@ PKGS_PROOT_UBUNTU_DESKTOP=(
     zenity
     onboard
     x11-apps
-    glmark2
+    glmark2-x11
 )
 
 # -----------------------------------------------------------------------------

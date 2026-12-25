@@ -42,7 +42,7 @@ _kill_pidfile() {
     local file="$1" target retry
     if target=$(_session_pidfile_target "$file"); then
         kill -TERM -- "$target" 2>/dev/null || true
-        for retry in 1 2 3; do
+        for retry in 1 2 3 4; do
             kill -0 -- "$target" 2>/dev/null || break
             sleep 1
         done
@@ -54,9 +54,21 @@ _kill_pidfile() {
     rm -f -- "$file"
 }
 
+_has_active_runit_services() {
+    local svc_dir="${PREFIX:-/data/data/com.termux/files/usr}/var/service" svc
+    [ -d "$svc_dir" ] || return 1
+    for svc in "$svc_dir"/*/; do
+        [ -d "$svc" ] || continue
+        [ ! -e "${svc%/}/down" ] && return 0
+    done
+    return 1
+}
+
 _release_session_wake_lock() {
     if [ -f "$SESSION_STATE_DIR/wake-lock" ]; then
-        termux-wake-unlock 2>/dev/null || true
+        if ! _has_active_runit_services; then
+            termux-wake-unlock 2>/dev/null || true
+        fi
         rm -f -- "$SESSION_STATE_DIR/wake-lock"
     fi
 }

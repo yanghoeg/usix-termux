@@ -1,7 +1,8 @@
 [Desktop Entry]
+NotShowIn=KDE;
 Type=Application
 Name=Env & DBus propagate
-# 로그인 직후, 세션 환경을 DBus activation 경로로 재전파
-Exec=dbus-update-activation-environment --all
+# 로그인 직후, 데스크탑·로케일·입력기에 필요한 세션 환경변수만 DBus activation 경로로 전파
+Exec=dbus-update-activation-environment DISPLAY WAYLAND_DISPLAY XAUTHORITY XDG_CURRENT_DESKTOP XDG_SESSION_TYPE XDG_SESSION_DESKTOP XDG_RUNTIME_DIR XDG_DATA_DIRS XDG_CONFIG_HOME LANG LANGUAGE KDE_LANG QT_LOCALE_OVERRIDE FORCE_TEXTDOMAINDIR FALLBACK_DOMAINS QT_TRANSLATIONS_PATH GTK_IM_MODULE QT_IM_MODULE XMODIFIERS PULSE_SERVER GSK_RENDERER LD_PRELOAD PATH
 X-GNOME-Autostart-enabled=true
 NoDisplay=true

@@ -68,7 +68,7 @@ usix-termux/
 ├── runtime/                      ← anland-session.sh (Wayland 세션 supervisor)
 ├── docs/                         ← wayland-anland.md (Anland 구성과 제약)
 ├── tar/                          ← XFCE 설정/자동시작 템플릿
-├── tests/                        ← run_tests.sh(26개 호스트 스위트 정본), framework.sh, mocks.sh,
+├── tests/                        ← run_tests.sh(27개 호스트 스위트 정본), framework.sh, mocks.sh,
 │                                    test_*.sh, probe_*.py, autopilot.sh, batch_test_appinstaller.sh,
 │                                    INSTALL_MATRIX.md
 └── app-installer/                ← submodule
@@ -85,13 +85,13 @@ usix-termux/
   `fetch_verified` 경유. `releases/latest`·GitHub API "최신" 조회 금지 (예외: `llama_cpp.sh`
   사용자 선택 모델은 원격 크기·SHA-256 헤더 검증 사용). 버전 올릴 때 `sha256sum`으로 상수 함께 갱신
 - proot 내부 한글 IME(로케일 + nimf/fcitx5)는 app-installer `korean_proot` 항목이 담당
-- 테스트: 전체 러너(`run_tests.sh`) 없음 — `app-installer/tests/test_*.sh` 개별 실행
+- 테스트: `app-installer/tests/run_tests.sh`가 14개 호스트 스위트를 일괄 실행
   (`test_nimf_*_real.sh`는 실기기 전용, 목록은 `app-installer/README.ko.md#테스트` 참고)
 - Claude Code 핀·롤백·로그인 복구: `app-installer/docs/claude-code-login-regression.md`
 
 ## 실기기 검증 범위 (PC에서는 mock/정적 검사만 가능)
 
-PC에서는 호스트 테스트(`tests/run_tests.sh`, `app-installer/tests/test_*.sh`)로 mock·정적 검사만
+PC에서는 호스트 테스트(`tests/run_tests.sh`, `app-installer/tests/run_tests.sh`)로 mock·정적 검사만
 수행한다. 새 컨테이너의 GPU/IME 선택, Wine 설치·제거와 GUI 실행, Wayland 차단 문제 재확인,
 AI CLI 실제 로그인 흐름은 실기기에서 별도로 검증한다 (`tests/INSTALL_MATRIX.md`,
 `app-installer/TEST_LOG.md`, `docs/wayland-anland.md` 참고).

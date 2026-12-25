@@ -12,6 +12,8 @@
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "${SCRIPT_DIR}/framework.sh"
+unset DISTRO USERNAME SKIP_PROOT PROOT_ONLY SKIP_CONKY DISPLAY_SERVER PROOT_SHELL \
+    PROOT_DISTRO PROOT_USER PRUN_RUNTIME PROOT_ROOTFS_BASE
 
 REPO_ROOT="${SCRIPT_DIR}/.."
 TRACE_FILE=$(mktemp "$(_test_tmp_base)/install_matrix_trace_XXXXXX")
@@ -533,7 +535,7 @@ _test_wayland_dispatch() {
     _assert_traced display_setup_apk
     local checks
     checks=$(awk '/display_preflight|setup_xfce_packages|display_setup_runtime|setup_termux_shortcuts|display_setup_apk/' "$TRACE_FILE")
-    assert_eq $'display_preflight\nsetup_xfce_packages\ndisplay_setup_runtime\nsetup_termux_shortcuts\ndisplay_setup_apk' "$checks"
+    assert_eq $'display_preflight\ndisplay_setup_runtime\nsetup_xfce_packages\nsetup_termux_shortcuts\ndisplay_setup_apk' "$checks"
 }
 it 'Wayland validates hardware and installs runtime before generating the launcher' _test_wayland_dispatch
 

@@ -31,7 +31,7 @@ _anland_deb() {
     installed=$(dpkg-query -W -f='${Status} ${Version}' "$name" 2>/dev/null) || installed=""
     if [ "${installed#* }" != "ok installed $version" ]; then
         fetch_verified "$url" "$deb" "$sha" || return 1
-        apt install -y --allow-downgrades --allow-change-held-packages \
+        apt install -y ${PKG_APT_OPTS[@]+"${PKG_APT_OPTS[@]}"} --allow-downgrades --allow-change-held-packages \
             -o Dpkg::Options::="--force-confold" "$deb" || return 1
         installed=$(dpkg-query -W -f='${Status} ${Version}' "$name" 2>/dev/null) || return 1
         [ "${installed#* }" = "ok installed $version" ] || {
@@ -47,25 +47,20 @@ anland_install_runtime() {
     variant=$(_anland_apk_variant) || return 1
     work=$(mktemp -d "${TMPDIR:-/tmp}/anland-install.XXXXXX") || return 1
     ui_info "$(msg "Installing Anland 5.13.3 + KWin with matching Mesa/Xwayland (pinned versions)" "Anland 5.13.3 + KWin 및 호환 Mesa/Xwayland 설치 (버전 고정)")"
-    _anland_deb mesa 26.2.0-1 "$_ANLAND_MESA_BASE/mesa_26.2.0-1_aarch64.deb" \
-        5adfa7b3000bdce3ff660afb40e069e95508b0ab5c54c29dd9732111a548cfeb "$work/mesa.deb" || rc=$?
-    if [ "$rc" -eq 0 ]; then
+    (
+        trap 'rm -rf -- "$work"' EXIT INT TERM
+        _anland_deb mesa 26.2.0-1 "$_ANLAND_MESA_BASE/mesa_26.2.0-1_aarch64.deb" \
+            5adfa7b3000bdce3ff660afb40e069e95508b0ab5c54c29dd9732111a548cfeb "$work/mesa.deb" &&
         _anland_deb mesa-vulkan-icd-freedreno 26.2.0-1 "$_ANLAND_MESA_BASE/mesa-vulkan-icd-freedreno_26.2.0-1_aarch64.deb" \
-            f22d1258f28d71f38ce4e39e67f251565f1f1df57ccb4c046698e6e853aa5aca "$work/freedreno.deb" || rc=$?
-    fi
-    if [ "$rc" -eq 0 ]; then
+            f22d1258f28d71f38ce4e39e67f251565f1f1df57ccb4c046698e6e853aa5aca "$work/freedreno.deb" &&
         _anland_deb xwayland 24.1.12-2 "$_ANLAND_ASSET_BASE/xwayland_24.1.12-2_aarch64.deb" \
-            cd7ddcd96bf57bbcb6034babe89ba99afeed6bddd84a835d1a49aedcb951715c "$work/xwayland.deb" || rc=$?
-    fi
-    if [ "$rc" -eq 0 ]; then
+            cd7ddcd96bf57bbcb6034babe89ba99afeed6bddd84a835d1a49aedcb951715c "$work/xwayland.deb" &&
         _anland_deb kwin-anland 6.7.4 "$_ANLAND_ASSET_BASE/kwin-anland_6.7.4_aarch64.deb" \
-            57510e21fc68558b78696abb4eea32071502806318c9187e03cb455523456a62 "$work/kwin.deb" || rc=$?
-    fi
-    if [ "$rc" -eq 0 ]; then
+            57510e21fc68558b78696abb4eea32071502806318c9187e03cb455523456a62 "$work/kwin.deb" &&
         _anland_deb anland 5.13.3 "$_ANLAND_ASSET_BASE/anland_5.13.3_aarch64.deb" \
-            62cc21942692377aff64f4e7d6d8cd110c4ed1b49e524c95584c98c7c222d493 "$work/anland.deb" || rc=$?
-    fi
-    rm -rf "$work"
+            62cc21942692377aff64f4e7d6d8cd110c4ed1b49e524c95584c98c7c222d493 "$work/anland.deb"
+    ) || rc=$?
+    rm -rf -- "$work"
     [ "$rc" -eq 0 ] || return "$rc"
     mkdir -p "$PREFIX/bin" "$HOME/.config/termux-xfce"
     install -m 700 "$_ANLAND_REPO_ROOT/runtime/anland-session.sh" "$PREFIX/bin/termux-xfce-anland-session"
@@ -92,8 +87,7 @@ anland_install_apk() {
     if [ ! -f "$apk" ] || [ "$(sha256sum "$apk" | cut -d' ' -f1)" != "$sha" ]; then
         tmp=$(mktemp "$dir/.anland-apk.XXXXXX") || return 1
         fetch_verified "$_ANLAND_ASSET_BASE/$filename" "$tmp" "$sha" || { rm -f "$tmp"; return 1; }
-        chmod 600 "$tmp"
-        mv "$tmp" "$apk" || return 1
+        mv -f "$tmp" "$apk" || { rm -f "$tmp"; return 1; }
     fi
     ui_info "$(msg "Anland APK ($variant): finish installing it on the Android install screen. Switching to the other APK variant requires uninstalling the existing Anland first." "Anland APK ($variant): Android 설치 화면에서 설치를 완료하세요. 다른 APK 종류로 전환할 때는 기존 Anland 제거가 필요합니다.")"
     termux-open "$apk" 2>/dev/null || ui_warn "$(msg "Open the APK yourself to install it: $apk" "APK를 직접 열어 설치하세요: $apk")"

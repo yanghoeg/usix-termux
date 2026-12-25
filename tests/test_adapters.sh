@@ -107,13 +107,17 @@ it "ui_error는 stderr로 출력한다" _test_ui_error_stderr
 
 _test_ui_input_default() {
     source "${ADAPTER_DIR}/ui_terminal.sh"
-    # /dev/tty 대신 빈 입력 시뮬레이션 → 기본값 반환 여부
-    local out
-    out=$(echo "" | ui_input "이름" "기본값" 2>/dev/null || echo "기본값")
-    # 기본값이 포함되는지 확인
-    assert_output_contains "$out" "기본값"
+    local sb out
+    sb=$(make_sandbox)
+    printf '\n' > "$sb/empty-tty"
+    out=$(_UI_TTY="$sb/empty-tty" ui_input "이름" "기본값" 2>/dev/null)
+    assert_eq "기본값" "$out"
+    printf 'customuser\n' > "$sb/custom-tty"
+    out=$(_UI_TTY="$sb/custom-tty" ui_input "이름" "기본값" 2>/dev/null)
+    assert_eq "customuser" "$out"
+    cleanup_sandbox "$sb"
 }
-it "ui_input은 빈 입력 시 기본값을 반환한다" _test_ui_input_default
+it "ui_input은 빈 입력 시 기본값을, 입력 시 사용자 값을 반환한다" _test_ui_input_default
 
 _test_ui_select_menu_redirected_to_stderr_static() {
     # 회귀: ui_select 메뉴 출력이 stdout으로 가면 $()로 캡처될 때 반환값과

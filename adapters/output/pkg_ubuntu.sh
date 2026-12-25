@@ -15,34 +15,36 @@ source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/pkg_common_proot.sh"
 # -----------------------------------------------------------------------------
 
 proot_pkg_install() {
-    _pkg_progress_run proot_exec sudo apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
+    _pkg_progress_run proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
 }
 
 proot_pkg_install_root() {
-    _pkg_progress_run proot_exec_root apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
+    _pkg_progress_run proot_exec_root env DEBIAN_FRONTEND=noninteractive apt install -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" "$@"
 }
 
 proot_pkg_update() {
-    _pkg_progress_run proot_exec sudo apt update "${PKG_APT_OPTS[@]}"
-    _pkg_progress_run proot_exec sudo apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
+    _pkg_progress_run proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt update "${PKG_APT_OPTS[@]}" || return $?
+    _pkg_progress_run proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
 }
 
 proot_pkg_update_root() {
-    _pkg_progress_run proot_exec_root apt update "${PKG_APT_OPTS[@]}"
-    _pkg_progress_run proot_exec_root apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
+    _pkg_progress_run proot_exec_root env DEBIAN_FRONTEND=noninteractive apt update "${PKG_APT_OPTS[@]}" || return $?
+    _pkg_progress_run proot_exec_root env DEBIAN_FRONTEND=noninteractive apt upgrade -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold"
 }
 
 proot_pkg_remove() {
-    proot_exec sudo apt remove -y "$@"
-    proot_exec sudo apt autoremove -y
+    proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt remove -y "$@" || return $?
+    proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt autoremove -y
 }
 
 proot_pkg_is_installed() {
-    proot_exec dpkg-query -W -f='${Status}' "$1" 2>/dev/null | grep -q "^install ok installed"
+    local status
+    status=$(proot_exec dpkg-query -W -f='${Status}' -- "$1" 2>/dev/null) || return 1
+    [ "${status#* }" = 'ok installed' ]
 }
 
 proot_pkg_autoremove() {
-    proot_exec sudo apt autoremove -y
-    proot_exec sudo apt autoclean -y
+    proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt autoremove -y || return $?
+    proot_exec sudo env DEBIAN_FRONTEND=noninteractive apt autoclean -y
 }
 

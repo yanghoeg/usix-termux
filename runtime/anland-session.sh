@@ -15,6 +15,18 @@ printf '%s\t%s\n' "$$" termux-xfce-anland-session > "$SESSION_STATE_DIR/anland-w
 _children=()
 _owned_files=()
 _daemon_started=false
+_compositor_pgid=""
+
+_has_active_runit_services() {
+    local svc_dir="${PREFIX:-/data/data/com.termux/files/usr}/var/service" svc
+    [ -d "$svc_dir" ] || return 1
+    for svc in "$svc_dir"/*/; do
+        [ -d "$svc" ] || continue
+        [ ! -e "${svc%/}/down" ] && return 0
+    done
+    return 1
+}
+
 # Everything under this supervisor, collected while the tree is still intact.
 # plasma_session puts plasmashell, kded6, ksmserver, kwin_wayland and Xwayland
 # two or more levels down, so terminating the tracked children alone orphans
@@ -23,7 +35,7 @@ _collect_descendants() {
     local changed=1 pid ppid snapshot
     # One snapshot, walked repeatedly: reading ps inside the loop would fork a
     # subshell that is itself a descendant, so the set would never converge.
-    snapshot=$(ps -eo pid= -o ppid= 2>/dev/null)
+    snapshot=$(ps -eo pid= -o ppid= 2>/dev/null) || snapshot=""
     local -a found=("$1")
     while [ "$changed" = 1 ]; do
         changed=0
@@ -40,16 +52,26 @@ _collect_descendants() {
 
 _cleanup() {
     local rc=$? pid i running file
+    set +e
     trap - EXIT INT TERM
     local _tree
     _tree=$(_collect_descendants "$$")
+    if [ -n "${_compositor_pgid:-}" ]; then
+        kill -TERM -- "-$_compositor_pgid" 2>/dev/null || true
+    fi
     for pid in "${_children[@]}"; do kill "$pid" 2>/dev/null || true; done
     for ((i=0; i<20; i++)); do
         running=false
         for pid in "${_children[@]}"; do kill -0 "$pid" 2>/dev/null && running=true; done
+        if [ -n "${_compositor_pgid:-}" ] && kill -0 -- "-$_compositor_pgid" 2>/dev/null; then
+            running=true
+        fi
         [ "$running" = false ] && break
         sleep 0.1
     done
+    if [ -n "${_compositor_pgid:-}" ]; then
+        kill -KILL -- "-$_compositor_pgid" 2>/dev/null || true
+    fi
     for pid in "${_children[@]}"; do
         kill -0 "$pid" 2>/dev/null && kill -9 "$pid" 2>/dev/null || true
         wait "$pid" 2>/dev/null || true
@@ -57,12 +79,17 @@ _cleanup() {
     for pid in $_tree; do kill -9 "$pid" 2>/dev/null || true; done
     for file in "${_owned_files[@]}"; do rm -f "$SESSION_STATE_DIR/$file"; done
     rm -f "$SESSION_STATE_DIR/anland-ready" "$SESSION_STATE_DIR/anland-worker.pid" \
-          "$SESSION_STATE_DIR/plasma.env"
+          "$SESSION_STATE_DIR/plasma.env" "$SESSION_STATE_DIR/plasma.env.tmp"
     if [ "$_daemon_started" = true ]; then
         rm -f "$ANLAND_SOCKET"
     fi
+    if [ -n "${PIPEWIRE_RUNTIME_DIR:-}" ]; then
+        rm -f "$PIPEWIRE_RUNTIME_DIR/pipewire-0" "$PIPEWIRE_RUNTIME_DIR/pipewire-0.lock"
+    fi
     if [ -f "$SESSION_STATE_DIR/wake-lock" ]; then
-        termux-wake-unlock 2>/dev/null || true
+        if ! _has_active_runit_services; then
+            termux-wake-unlock 2>/dev/null || true
+        fi
         rm -f -- "$SESSION_STATE_DIR/wake-lock"
     fi
     exit "$rc"
@@ -109,9 +136,11 @@ export PULSE_SERVER=tcp:127.0.0.1:4713
 
 _variant=compatible
 if [ -r "$HOME/.config/termux-xfce/anland-variant" ]; then
-    read -r _variant < "$HOME/.config/termux-xfce/anland-variant"
+    read -r _variant < "$HOME/.config/termux-xfce/anland-variant" || true
 fi
 case "$_variant" in standard|compatible) ;; *) echo 'ERROR: 잘못된 Anland APK 종류' >&2; exit 1 ;; esac
+mkdir -p "${ANLAND_SOCKET%/*}"
+rm -f "$ANLAND_SOCKET"
 _spawn display.pid anland anland --socket "$ANLAND_SOCKET"
 _daemon_pid=$_last_pid
 _daemon_started=true
@@ -126,6 +155,7 @@ am start -n com.anland.termux/.MainActivity
 export PIPEWIRE_RUNTIME_DIR="$XDG_RUNTIME_DIR/termux-xfce-audio"
 mkdir -p "$PIPEWIRE_RUNTIME_DIR"
 chmod 700 "$PIPEWIRE_RUNTIME_DIR"
+rm -f "$PIPEWIRE_RUNTIME_DIR/pipewire-0" "$PIPEWIRE_RUNTIME_DIR/pipewire-0.lock"
 _spawn pipewire.pid pipewire pipewire
 _wait_socket "$PIPEWIRE_RUNTIME_DIR/pipewire-0" "$_last_pid"
 _spawn wireplumber.pid wireplumber wireplumber
@@ -133,7 +163,14 @@ _spawn wireplumber.pid wireplumber wireplumber
 # startplasma-wayland starts KWin (and its Xwayland) itself and picks the Wayland
 # socket name, so the name is read back from the running shell rather than
 # guessed, and published in the ready marker for the launcher.
-_spawn compositor.pid startplasma-wayland startplasma-wayland
+# Run startplasma-wayland as its own process-group leader so reparented children
+# (plasmashell, kwin_wayland, Xwayland) are still reaped when it exits early.
+if command -v setsid >/dev/null 2>&1; then
+    _spawn compositor.pid startplasma-wayland setsid startplasma-wayland
+    _compositor_pgid=$_last_pid
+else
+    _spawn compositor.pid startplasma-wayland startplasma-wayland
+fi
 _compositor_pid=$_last_pid
 # /proc/PID/stat holds comm in parentheses and it may contain spaces, so the
 # fields are read after the last ')': state is 1 and ppid is 2.
@@ -177,14 +214,19 @@ _wait_plasma() {
         # process started through an interpreter reports the interpreter as
         # argv[0]; correctness comes from the descendant check, which also keeps
         # a plasmashell belonging to another Anland session out of this result.
-        for pid in $(ps -eo pid,args | awk '$0 ~ /(^|[ \/])plasmashell( |$)/ {print $1}'); do
+        for pid in $(ps -eo pid,args 2>/dev/null | awk '$0 ~ /(^|[ \/])plasmashell( |$)/ {print $1}'); do
             _is_descendant "$pid" "$_compositor_pid" || continue
             [ -r "/proc/$pid/environ" ] || continue
-            wd=$(tr '\0' '\n' < "/proc/$pid/environ" | sed -n 's/^WAYLAND_DISPLAY=//p' | head -1)
+            wd=$(awk 'BEGIN { RS="\0" } /^WAYLAND_DISPLAY=/ { sub(/^WAYLAND_DISPLAY=/, ""); print; exit }' "/proc/$pid/environ" 2>/dev/null) || wd=""
             if [ -n "$wd" ] && [ -S "$XDG_RUNTIME_DIR/$wd" ]; then
                 # Keep the environment plasma_session handed the shell so it can
                 # be restarted later with the same session/bus/display.
-                cat "/proc/$pid/environ" > "$SESSION_STATE_DIR/plasma.env" 2>/dev/null || true
+                if cat "/proc/$pid/environ" > "$SESSION_STATE_DIR/plasma.env.tmp" 2>/dev/null &&
+                   [ -s "$SESSION_STATE_DIR/plasma.env.tmp" ]; then
+                    mv -f "$SESSION_STATE_DIR/plasma.env.tmp" "$SESSION_STATE_DIR/plasma.env"
+                else
+                    rm -f "$SESSION_STATE_DIR/plasma.env.tmp"
+                fi
                 printf '%s\n' "$wd" > "$SESSION_STATE_DIR/anland-ready"
                 return 0
             fi
@@ -203,10 +245,17 @@ _wait_plasma
 _respawn_pids=()
 _plasma_alive() {
     local pid
+    local -a live_respawns=()
     for pid in ${_respawn_pids[@]+"${_respawn_pids[@]}"}; do
-        _child_running "$pid" && return 0
+        if _child_running "$pid"; then
+            live_respawns+=("$pid")
+        else
+            wait "$pid" 2>/dev/null || true
+        fi
     done
-    for pid in $(ps -eo pid,args | awk '$0 ~ /(^|[ \/])plasmashell( |$)/ {print $1}'); do
+    _respawn_pids=(${live_respawns[@]+"${live_respawns[@]}"})
+    [ "${#_respawn_pids[@]}" -gt 0 ] && return 0
+    for pid in $(ps -eo pid,args 2>/dev/null | awk '$0 ~ /(^|[ \/])plasmashell( |$)/ {print $1}'); do
         _is_descendant "$pid" "$_compositor_pid" && return 0
     done
     return 1
@@ -216,13 +265,19 @@ _plasma_alive() {
 # leaving KWin compositing an empty screen. Bring it back with the environment it
 # was given rather than leaving the user a black display.
 _respawn_plasma() {
-    [ -r "$SESSION_STATE_DIR/plasma.env" ] || return 1
+    [ -s "$SESSION_STATE_DIR/plasma.env" ] || return 1
     (
-        local kv
-        while IFS= read -r -d '' kv; do
-            case "$kv" in
-                [A-Za-z_]*=*) export "$kv" ;;
+        local kv k v
+        while IFS= read -r -d '' kv || [ -n "$kv" ]; do
+            k="${kv%%=*}"
+            v="${kv#*=}"
+            [ "$k" != "$kv" ] || continue
+            [[ "$k" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] || continue
+            case "$k" in
+                BASHOPTS|SHELLOPTS|UID|EUID|PPID|GROUPS|BASH_VERSINFO|FUNCNAME|_|ANLAND_STARTUP_DEADLINE)
+                    continue ;;
             esac
+            export "$k=$v" 2>/dev/null || true
         done < "$SESSION_STATE_DIR/plasma.env"
         exec plasmashell
     ) >/dev/null 2>&1 &

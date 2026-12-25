@@ -130,9 +130,14 @@ setup_proot_base_packages() {
                     ui_info "$(msg "  (${_i}/${_total}) ${p} — already installed" "  (${_i}/${_total}) ${p} — 이미 설치됨")"
                 else
                     ui_info "$(msg "  (${_i}/${_total}) Installing ${p}..." "  (${_i}/${_total}) ${p} 설치 중...")"
-                    # proot 내부 systemd/udev hook 실패(exit 1)는 패키지 설치 자체와 무관 → 무시
-                    proot_pkg_install "$p" || \
-                        echo "[WARN] $(msg "$p: pacman hook error (package is installed)" "$p: pacman hook 오류 (패키지는 설치됨)")" >&2
+                    # proot 내부 systemd/udev hook 실패(exit 1)와 실제 설치 실패를 구분
+                    if ! proot_pkg_install "$p"; then
+                        if proot_pkg_is_installed "$p"; then
+                            echo "[WARN] $(msg "$p: pacman hook error (package is installed)" "$p: pacman hook 오류 (패키지는 설치됨)")" >&2
+                        else
+                            echo "[WARN] $(msg "$p: pacman install error (continuing)" "$p: pacman 설치 오류 (계속 진행)")" >&2
+                        fi
+                    fi
                 fi
             done
             ;;
@@ -271,11 +276,16 @@ setup_proot_conky() {
             ui_warn "$(msg "conky source directory not found: ${conky_src}" "conky 소스 디렉토리를 찾을 수 없습니다: ${conky_src}")"
         fi
 
-        # 이모지 폰트 복사
+        # 이모지 및 Conky 번들 폰트 복사
         local emoji_src="$HOME/.fonts/NotoColorEmoji-Regular.ttf"
-        local emoji_dst="$(_proot_rootfs)/home/${username}/.fonts/"
+        local emoji_dst
+        emoji_dst="$(_proot_rootfs)/home/${username}/.fonts/"
         mkdir -p "$emoji_dst"
         [ -f "$emoji_src" ] && cp "$emoji_src" "$emoji_dst"
+        if [ -d "${conky_src}/conky/Alterf/fonts" ]; then
+            find "${conky_src}/conky/Alterf/fonts" -maxdepth 1 -type f \( -name '*.ttf' -o -name '*.otf' \) \
+                -exec cp -n -- {} "$emoji_dst" \; 2>/dev/null || true
+        fi
     fi
 
     # *.sh 실행권한 보정 (항상 실행 — git index가 100755로 반영되기 전 구버전 설치본 커버)
@@ -293,27 +303,36 @@ setup_proot_conky() {
 teardown_proot() {
     declare -F msg >/dev/null || source "$(dirname "${BASH_SOURCE[0]}")/../adapters/output/ui_lang.sh"
     local distro="${PROOT_DISTRO:?$(msg "PROOT_DISTRO required" "PROOT_DISTRO 필요")}"
-    local user="${PROOT_USER:-}"
 
     ui_info "$(msg "Removing ${distro} proot..." "${distro} proot 제거 중...")"
 
     # rootfs 제거
-    proot_remove "$distro"
+    proot_remove "$distro" || return $?
 
-    # bash.bashrc alias 제거
-    local bashrc="$PREFIX/etc/bash.bashrc"
-    sed -i "/alias ${distro}=/d" "$bashrc" 2>/dev/null || true
+    # bash.bashrc / ~/.zshrc에서 설치기가 관리하는 proot-distro login alias만 제거 (심볼릭 링크 보존)
+    local rc target staged
+    for rc in "$PREFIX/etc/bash.bashrc" "$HOME/.zshrc"; do
+        [ -f "$rc" ] || continue
+        target=$(readlink -f -- "$rc") || continue
+        staged=$(mktemp "${target}.XXXXXX") || continue
+        awk -v d="$distro" '
+            $0 ~ "^[[:space:]]*alias[[:space:]]+" d "=[\047\"]proot-distro[[:space:]]+login[[:space:]]+" d "([[:space:]\047\"]|$)" { next }
+            { print }
+        ' "$target" > "$staged" && chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || rm -f -- "$staged"
+    done
 
-    # ~/.zshrc alias 제거
-    if [ -f "$HOME/.zshrc" ]; then
-        sed -i "/alias ${distro}=/d" "$HOME/.zshrc" 2>/dev/null || true
-    fi
-
-    # 설정 파일에서 distro 항목 제거
+    # 설정 파일에서 distro 항목 제거 (심볼릭 링크 보존)
     local cfg="$HOME/.config/termux-xfce/config"
-    if [ -f "$cfg" ] && grep -q "^PROOT_DISTRO=\"${distro}\"" "$cfg"; then
-        sed -i "s/^PROOT_DISTRO=\"${distro}\"/PROOT_DISTRO=\"\"/" "$cfg"
-        sed -i "s/^PROOT_USER=\"${user}\"/PROOT_USER=\"\"/" "$cfg"
+    if [ -f "$cfg" ] && grep -qE "^[[:space:]]*(export[[:space:]]+)?PROOT_DISTRO=[\"']?${distro}[\"']?([[:space:]]|#|$)" "$cfg"; then
+        target=$(readlink -f -- "$cfg") || return 1
+        staged=$(mktemp "${target}.XXXXXX") || return 1
+        sed -E \
+            -e "s/^[[:space:]]*(export[[:space:]]+)?PROOT_DISTRO=.*/PROOT_DISTRO=\"\"/" \
+            -e "s/^[[:space:]]*(export[[:space:]]+)?PROOT_USER=.*/PROOT_USER=\"\"/" \
+            "$target" > "$staged" && chmod --reference="$target" "$staged" && mv -f -- "$staged" "$target" || {
+            rm -f -- "$staged"
+            return 1
+        }
     fi
 
     ui_info "$(msg "${distro} removed." "${distro} 제거 완료.")"
@@ -325,12 +344,12 @@ setup_proot_alias() {
     [ -z "$distro" ] && return 0
 
     # PROOT_SHELL: alias 사용 시점에 서브셸에서 config를 읽어 인터랙티브 셸 결정
-    # (bash|zsh, 기본 bash). 설치 후 사용자가 config의 PROOT_SHELL을 바꾸면 즉시 반영되고,
-    # 서브셸이라 config의 다른 변수는 사용자 셸로 새지 않는다.
-    local _proot_alias="alias ${distro}='proot-distro login ${distro} --user ${user} --shared-tmp -- env -u LD_PRELOAD \"\$(. \"\$HOME/.config/termux-xfce/config\" 2>/dev/null; echo \"\${PROOT_SHELL:-bash}\")\" --login'"
+    # (bash|zsh, 기본 bash). 해당 distro 컨테이너에 지정 셸이 없으면 bash로 폴백한다.
+    local _proot_alias="alias ${distro}='proot-distro login ${distro} --user ${user} --shared-tmp -- env -u LD_PRELOAD \"\$(. \"\$HOME/.config/termux-xfce/config\" 2>/dev/null; _r=\"\$PREFIX/var/lib/proot-distro/containers/${distro}/rootfs\"; [ -d \"\$_r\" ] || _r=\"\$PREFIX/var/lib/proot-distro/installed-rootfs/${distro}\"; if [ -d \"\$_r\" ] && [ ! -x \"\$_r/bin/\${PROOT_SHELL:-bash}\" ] && [ ! -x \"\$_r/usr/bin/\${PROOT_SHELL:-bash}\" ]; then PROOT_SHELL=bash; fi; echo \"\${PROOT_SHELL:-bash}\")\" --login'"
     # Shapes written by earlier installers, refreshed like the current one.
     local _legacy_aliases="alias ${distro}='proot-distro login ${distro} --user @user@ --shared-tmp'
-alias ${distro}='proot-distro login ${distro} --user @user@ --shared-tmp -- env -u LD_PRELOAD \${PROOT_SHELL:-bash} --login'"
+alias ${distro}='proot-distro login ${distro} --user @user@ --shared-tmp -- env -u LD_PRELOAD \${PROOT_SHELL:-bash} --login'
+alias ${distro}='proot-distro login ${distro} --user @user@ --shared-tmp -- env -u LD_PRELOAD \"\$(. \"\$HOME/.config/termux-xfce/config\" 2>/dev/null; echo \"\${PROOT_SHELL:-bash}\")\" --login'"
 
     local rc target staged
     for rc in "$PREFIX/etc/bash.bashrc" "$HOME/.zshrc"; do

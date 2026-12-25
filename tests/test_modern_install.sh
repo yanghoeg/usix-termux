@@ -4,11 +4,13 @@ _MODERN_ROOT="$(cd "${BASH_SOURCE[0]%/*}/.." && pwd)"
 source "$_MODERN_ROOT/tests/framework.sh"
 source "$_MODERN_ROOT/tests/mocks.sh"
 
+_MODERN_BASH="${BASH:-$(command -v bash)}"
+
 _modern_setup() {
     setup_fs_sandbox "$1"
     export SCRIPT_DIR="$_MODERN_ROOT"
     export PATH="$PREFIX/bin:$PATH"
-    printf '#!/data/data/com.termux/files/usr/bin/bash\nexit 0\n' > "$PREFIX/bin/termux-wake-lock"
+    printf '#!%s\nexit 0\n' "$_MODERN_BASH" > "$PREFIX/bin/termux-wake-lock"
     chmod +x "$PREFIX/bin/termux-wake-lock"
     mock_ui_adapter
     mock_pkg_adapter
@@ -134,6 +136,7 @@ PROFILE
     assert_file_contains "$rootfs/etc/profile.d/termux-xfce-env.sh" KEEP_USER_SETTING
     [ ! -f "$rootfs/etc/profile.d/gpu-accel.sh" ]
     _gpu_proot_has_kgsl() { return 0; }
+    proot_pkg_update() { return 0; }
     proot_pkg_install_wine_mesa() { return 0; }
     proot_pkg_install_gpu_tools() { return 0; }
     _gpu_proot_install_termux_turnip() { : > "$rootfs$GPU_PROOT_TURNIP_ICD"; }
@@ -183,7 +186,7 @@ _test_native_only_helpers() {
     assert_file_contains "$sb/error" 'proot 환경이 설정되지'
     # Unlike prun (zenity only under PRUN_GUI=true), cp2menu always raises a
     # zenity dialog; stub it so the test never touches a display.
-    printf '#!/data/data/com.termux/files/usr/bin/bash\nexit 0\n' > "$PREFIX/bin/zenity"
+    printf '#!%s\nexit 0\n' "$_MODERN_BASH" > "$PREFIX/bin/zenity"
     chmod +x "$PREFIX/bin/zenity"
     if bash "$PREFIX/bin/cp2menu" > "$sb/error" 2>&1; then return 1; fi
     assert_file_contains "$sb/error" 'proot 환경이 설정되지'
@@ -233,23 +236,29 @@ _test_wine_native_current_loader() {
     termux_pkg_install() { :; }
     mkdir -p "$HOME/.wine-staging/bin" "$HOME/.wine-staging/lib/wine/x86_64-unix" \
         "$HOME/.wine-staging/lib/wine/x86_64-windows" "$PREFIX/glibc/bin" "$PREFIX/glibc/lib"
-    printf '#!/data/data/com.termux/files/usr/bin/bash\nexit 0\n' > "$HOME/.wine-staging/bin/wineserver"
+    printf '#!%s\nexit 0\n' "$_MODERN_BASH" > "$HOME/.wine-staging/bin/wineserver"
     printf fixture > "$HOME/.wine-staging/lib/wine/x86_64-unix/ntdll.so"
     printf fixture > "$HOME/.wine-staging/lib/wine/x86_64-windows/kernel32.dll"
-    cat > "$HOME/.wine-staging/bin/wine" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+    {
+        printf '#!%s\n' "$_MODERN_BASH"
+        cat <<'STUB'
 printf '%s:%s\n' "$DISPLAY" "$*"
 STUB
-    cat > "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+    } > "$HOME/.wine-staging/bin/wine"
+    {
+        printf '#!%s\n' "$_MODERN_BASH"
+        cat <<'STUB'
 [ "$1" = --library-path ] && [ "$2" = "$PREFIX/glibc/lib" ] || exit 1
 shift 2
 exec "$@"
 STUB
-    cat > "$PREFIX/glibc/bin/box64" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+    } > "$PREFIX/glibc/lib/ld-linux-aarch64.so.1"
+    {
+        printf '#!%s\n' "$_MODERN_BASH"
+        cat <<'STUB'
 exec "$@"
 STUB
+    } > "$PREFIX/glibc/bin/box64"
     chmod +x "$HOME/.wine-staging/bin/wine" "$HOME/.wine-staging/bin/wineserver" \
         "$PREFIX/glibc/lib/ld-linux-aarch64.so.1" "$PREFIX/glibc/bin/box64"
     _wine_install_native >/dev/null
@@ -271,8 +280,9 @@ _test_wine_proot_wrapper() {
     printf '"LogPixels"=dword:00000060\n' > "$HOME/.wine/user.reg"
     has_proot_distro() { return 0; }
     _wine_create_launchers
-    cat > "$PREFIX/bin/proot-distro" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+    {
+        printf '#!%s\n' "$_MODERN_BASH"
+        cat <<'STUB'
 # The mock container maps its /opt Wine path into the temporary filesystem.
 [ "$1" = login ] && [ "$2" = ubuntu ] && [ "$3" = --user ] && [ "$4" = testuser ] || exit 41
 while [ "$1" != -- ]; do shift; done
@@ -284,10 +294,13 @@ done
 export PATH="$CONTAINER_STUB_BIN:$PATH"
 exec "${args[@]}"
 STUB
-    cat > "$sb/container-bin/wine" <<'STUB'
-#!/data/data/com.termux/files/usr/bin/bash
+    } > "$PREFIX/bin/proot-distro"
+    {
+        printf '#!%s\n' "$_MODERN_BASH"
+        cat <<'STUB'
 printf '%s:%s\n' "$DISPLAY" "$*"
 STUB
+    } > "$sb/container-bin/wine"
     chmod +x "$PREFIX/bin/proot-distro" "$sb/container-bin/wine"
     export PATH="$PREFIX/bin:$PATH" DISPLAY=:91 WINE_DPI=240 CONTAINER_STUB_BIN="$sb/container-bin"
     unset WINEPREFIX

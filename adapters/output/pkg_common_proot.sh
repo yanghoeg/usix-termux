@@ -37,12 +37,13 @@ proot_install() {
 _proot_install_arch_arm64() (
     # The v5 installer resolves a bare "archlinux" to the amd64 OCI image.
     # Use the ARM64 rootfs and checksum from Termux's v4.34.2 Arch plug-in.
-    local stage archive
+    local stage archive tmp_base
     if ! command -v wget >/dev/null 2>&1 && ! command -v curl >/dev/null 2>&1; then
         pkg_install curl || return 1
     fi
-    stage=$(mktemp -d "${TMPDIR:-$PREFIX/tmp}/arch-rootfs.XXXXXX") || return 1
-    trap 'rm -rf -- "$stage"' EXIT
+    tmp_base=$(_pkg_tmp_base)
+    stage=$(mktemp -d "$tmp_base/arch-rootfs.XXXXXX") || return 1
+    trap 'rm -rf -- "$stage"' EXIT INT TERM
     source "$_PROOT_COMMON_DIR/../../app-installer/lib/fetch.sh" || return 1
     archive="$stage/archlinux-aarch64.tar.xz"
     fetch_verified \
@@ -52,7 +53,13 @@ _proot_install_arch_arm64() (
 )
 
 proot_remove() {
-    proot-distro remove "$1" 2>/dev/null || true
+    local distro="$1"
+    local base="${PROOT_ROOTFS_BASE:-${PREFIX:-}/var/lib/proot-distro}"
+    if [ ! -d "$base/containers/$distro/rootfs" ] && [ ! -d "$base/installed-rootfs/$distro" ]; then
+        proot-distro remove "$distro" 2>/dev/null || true
+        return 0
+    fi
+    proot-distro remove "$distro"
 }
 
 # -----------------------------------------------------------------------------
@@ -65,7 +72,7 @@ proot_exec() {
     proot-distro login "$PROOT_DISTRO" \
         --user "$PROOT_USER" \
         --shared-tmp \
-        -- env DISPLAY="${DISPLAY:-:0.0}" "$@"
+        -- env -u LD_PRELOAD DISPLAY="${DISPLAY:-:0.0}" "$@"
 }
 
 # root 권한 실행 — 사용자 생성 전/패키지 업데이트 등 root 필요 작업용
@@ -73,5 +80,5 @@ proot_exec_root() {
     : "${PROOT_DISTRO:?PROOT_DISTRO 환경변수가 설정되지 않았습니다}"
     proot-distro login "$PROOT_DISTRO" \
         --shared-tmp \
-        -- env DISPLAY="${DISPLAY:-:0.0}" "$@"
+        -- env -u LD_PRELOAD DISPLAY="${DISPLAY:-:0.0}" "$@"
 }

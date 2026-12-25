@@ -11,27 +11,39 @@
 source "$(dirname "${BASH_SOURCE[0]}")/ui_lang.sh"
 
 ui_info() {
-    yad --info \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[INFO] %s\n' "$1"
+        return 0
+    fi
+    yad --info --no-markup \
         --title="Termux XFCE Installer" \
         --text="$1" \
         --width=400 --button=OK:0 --center 2>/dev/null \
-    || echo "[INFO] $1"
+    || printf '[INFO] %s\n' "$1"
 }
 
 ui_warn() {
-    yad --warning \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[WARN] %s\n' "$1"
+        return 0
+    fi
+    yad --warning --no-markup \
         --title="$(msg "Warning" "경고")" \
         --text="$1" \
         --width=400 --button=OK:0 --center 2>/dev/null \
-    || echo "[WARN] $1"
+    || printf '[WARN] %s\n' "$1"
 }
 
 ui_error() {
-    yad --error \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[ERROR] %s\n' "$1" >&2
+        return 0
+    fi
+    yad --error --no-markup \
         --title="$(msg "Error" "오류")" \
         --text="$1" \
         --width=400 --button=OK:0 --center 2>/dev/null \
-    || echo "[ERROR] $1" >&2
+    || printf '[ERROR] %s\n' "$1" >&2
 }
 
 ui_select() {
@@ -50,22 +62,22 @@ ui_select() {
     done
 
     local result
-    result=$(yad --list --radiolist \
+    result=$(yad --list --radiolist --no-markup \
         --title="$title" \
         --text="$prompt" \
         --column="$(msg "Select" "선택"):RD" --column="$(msg "Item" "항목"):TEXT" \
         --print-column=2 \
         --search-column=2 \
-        "${rows[@]}" \
-        --width=500 --height=400 --center 2>/dev/null) || return 1
+        --separator="" \
+        --width=500 --height=400 --center \
+        -- "${rows[@]}" 2>/dev/null) || return 1
 
-    # yad 는 "값|" 형태로 반환 → trailing 구분자 제거
-    echo "${result%|}"
+    printf '%s\n' "$result"
 }
 
 ui_confirm() {
     local message="$1"
-    yad --question \
+    yad --question --no-markup \
         --title="$(msg "Confirm" "확인")" \
         --text="$message" \
         --width=400 --center 2>/dev/null
@@ -75,7 +87,7 @@ ui_input() {
     local prompt="$1"
     local default="${2:-}"
 
-    yad --entry \
+    yad --entry --no-markup \
         --title="$(msg "Input" "입력")" \
         --text="$prompt" \
         --entry-text="$default" \

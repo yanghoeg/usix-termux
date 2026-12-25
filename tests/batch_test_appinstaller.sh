@@ -24,6 +24,11 @@ export PROOT_DISTRO="$DISTRO"
 export PROOT_USER="$USER"
 
 # DI 로드
+source "${AI_DIR}/lib/proot_path.sh"
+source "${AI_DIR}/lib/common.sh"
+source "${AI_DIR}/lib/fetch.sh"
+source "${AI_DIR}/lib/input_method.sh"
+source "${AI_DIR}/lib/wine_backend.sh"
 source "${AI_DIR}/ports/pkg_manager.sh"
 source "${AI_DIR}/adapters/output/pkg_termux.sh"
 case "$DISTRO" in
@@ -104,15 +109,15 @@ fi
 echo "" | tee -a "$LOG"
 echo "--- GPU 가속 확인 ---" | tee -a "$LOG"
 GPU_RESULT=$(proot-distro login "$DISTRO" --user "$USER" --shared-tmp -- \
-    env DISPLAY="${DISPLAY:-:0.0}" \
-        MESA_LOADER_DRIVER_OVERRIDE=zink \
-        VK_ICD_FILENAMES=/data/data/com.termux/files/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
-    glxinfo 2>/dev/null | grep -E "OpenGL renderer|OpenGL version" || echo "glxinfo 없음/실패")
+    env -u LD_PRELOAD DISPLAY="${DISPLAY:-:0.0}" \
+    bash -c '[ -r /etc/profile.d/gpu-accel.sh ] && . /etc/profile.d/gpu-accel.sh; glxinfo -B' 2>/dev/null \
+    | grep -E "OpenGL renderer|OpenGL version" || echo "glxinfo 없음/실패")
 echo "  glxinfo: $GPU_RESULT" | tee -a "$LOG"
 
 VK_RESULT=$(proot-distro login "$DISTRO" --user "$USER" --shared-tmp -- \
-    env VK_ICD_FILENAMES=/data/data/com.termux/files/usr/share/vulkan/icd.d/freedreno_icd.aarch64.json \
-    vulkaninfo --summary 2>/dev/null | grep -E "GPU|driverName|apiVersion" | head -5 || echo "vulkaninfo 없음/실패")
+    env -u LD_PRELOAD -u DISPLAY \
+    bash -c '[ -r /etc/profile.d/gpu-accel.sh ] && . /etc/profile.d/gpu-accel.sh; vulkaninfo --summary' 2>/dev/null \
+    | grep -E "GPU|driverName|apiVersion" | head -5 || echo "vulkaninfo 없음/실패")
 echo "  vulkaninfo: $VK_RESULT" | tee -a "$LOG"
 
 echo "" | tee -a "$LOG"
@@ -121,5 +126,4 @@ echo " 결과: PASS=$PASS  FAIL=$FAIL  SKIP=$SKIP"
 echo "=============================="
 echo " 결과: PASS=$PASS  FAIL=$FAIL  SKIP=$SKIP" >> "$LOG"
 
-# FAIL 있어도 0 반환 (로그 확인용)
-exit 0
+[ "$FAIL" -eq 0 ]

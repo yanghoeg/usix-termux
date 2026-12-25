@@ -107,7 +107,11 @@ _test_prun_ld_preload_before_proot() {
     proot_line=$(grep -n "proot-distro login" "${PREFIX}/bin/prun" | head -1 | cut -d: -f1)
 
     [ -n "$unset_line" ] && [ -n "$proot_line" ]
-    assert_nonzero "$(( proot_line - unset_line ))" "unset LD_PRELOAD가 proot-distro login보다 앞에 있어야 한다"
+    (( unset_line < proot_line )) || {
+        echo "[ASSERT] unset LD_PRELOAD($unset_line)가 proot-distro login($proot_line)보다 앞에 있어야 한다" >&2
+        cleanup_sandbox "$sb"
+        return 1
+    }
     cleanup_sandbox "$sb"
 }
 it "unset LD_PRELOAD가 proot-distro login 호출보다 앞에 있다" _test_prun_ld_preload_before_proot

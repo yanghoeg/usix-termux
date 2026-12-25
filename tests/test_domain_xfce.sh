@@ -143,8 +143,25 @@ _test_theme_downloads_if_missing() {
         [ -n "$out_path" ] && touch "$out_path"
     }
     _download_verified_asset() { touch "$download_marker"; touch "$2"; }
-    unzip() { _record_call "unzip $*"; mkdir -p "WhiteSur-gtk-theme-${_WHITESUR_VER}/release"; touch "WhiteSur-gtk-theme-${_WHITESUR_VER}/release/WhiteSur-Dark.tar.xz"; }
-    tar()   { _record_call "tar $*"; mkdir -p WhiteSur-Dark; }
+    unzip() {
+        _record_call "unzip $*"
+        local dest="."
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = "-d" ] && [ -n "${2:-}" ]; then dest="$2"; break; fi
+            shift
+        done
+        mkdir -p "${dest}/WhiteSur-gtk-theme-${_WHITESUR_VER}/release"
+        touch "${dest}/WhiteSur-gtk-theme-${_WHITESUR_VER}/release/WhiteSur-Dark.tar.xz"
+    }
+    tar() {
+        _record_call "tar $*"
+        local dest="."
+        while [ "$#" -gt 0 ]; do
+            if [ "$1" = "-C" ] && [ -n "${2:-}" ]; then dest="$2"; break; fi
+            shift
+        done
+        mkdir -p "${dest}/WhiteSur-Dark"
+    }
     mv()    { _record_call "mv $*"; mkdir -p "${PREFIX}/share/themes/WhiteSur-Dark" 2>/dev/null || true; }
     rm()    { _record_call "rm $*"; }
 
@@ -432,7 +449,8 @@ EOF
 
     _migrate_dbus_propagate_path
 
-    assert_file_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" '^Exec=dbus-update-activation-environment --all$'
+    assert_file_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" '^Exec=dbus-update-activation-environment DISPLAY '
+    assert_file_not_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" "--all"
     assert_file_not_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" "/usr/bin/env"
     cleanup_sandbox "$sb"
 }
@@ -450,7 +468,8 @@ EOF
     _migrate_dbus_propagate_path
     _migrate_dbus_propagate_path
 
-    assert_file_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" '^Exec=dbus-update-activation-environment --all$'
+    assert_file_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" '^Exec=dbus-update-activation-environment DISPLAY '
+    assert_file_not_contains "${HOME}/.config/autostart/00-env-dbus-propagate.desktop" "--all"
     cleanup_sandbox "$sb"
 }
 it "멱등성 — 이미 수정된 경우 건너뛴다" _test_dbus_propagate_idempotent

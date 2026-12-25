@@ -118,6 +118,12 @@ validate_install_inputs() {
         _input_error "$(msg "User names may contain only lowercase letters, digits, _ and -, and must start with a letter or _: ${PROOT_USER}" "사용자 이름은 영문 소문자/숫자/_/-만 사용할 수 있으며 문자 또는 _로 시작해야 합니다: ${PROOT_USER}")" || return 1
     fi
 
+    case "${PROOT_USER:-}" in
+        root|alarm)
+            _input_error "$(msg "Reserved system account cannot be used as proot user: ${PROOT_USER}" "예약된 시스템 계정은 proot 사용자로 지정할 수 없습니다: ${PROOT_USER}")" || return 1
+            ;;
+    esac
+
     if [ "${SKIP_PROOT:-false}" = true ] && [ "${PROOT_ONLY:-false}" = true ]; then
         _input_error "$(msg "--no-proot and --proot-only cannot be used together." "--no-proot와 --proot-only는 함께 사용할 수 없습니다.")" || return 1
     fi
@@ -151,7 +157,8 @@ _cli_usage() {
   -d, --distro <distro>   proot distro: ubuntu | archlinux (기본: 대화형 선택)
       --display <server>  디스플레이 서버/데스크탑: x11(XFCE) | wayland(KDE Plasma)
                           wayland는 현재 실사용 불가 — docs/wayland-anland.md의
-                          'Known blockers' 참고 (미지정 시 대화형 선택, 기본: x11)
+                          'Known blockers' 참고
+                          (대화형 기본: 선택 프롬프트, 다른 CLI 옵션/환경변수 지정 시 기본: x11)
       --no-proot          Termux native만 설치 (proot 생략)
       --proot-only        proot만 설치 (Termux native 설정 생략, 추가 distro용)
       --no-conky          Conky 자동시작 끄기 (배터리 절약, XFCE 시작 프로그램에서 다시 켤 수 있음)
@@ -162,6 +169,7 @@ _cli_usage() {
   DISTRO=archlinux        --distro 와 동일
   USERNAME=<username>     --user 와 동일
   DISPLAY_SERVER=wayland  --display 와 동일
+  PROOT_SHELL=zsh         proot 인터랙티브 셸: bash(기본) | zsh
   SKIP_PROOT=true         --no-proot 와 동일
   PROOT_ONLY=true         --proot-only 와 동일
   SKIP_CONKY=true         --no-conky 와 동일
@@ -184,7 +192,8 @@ Options:
   -d, --distro <distro>   proot distro: ubuntu | archlinux (default: asked interactively)
       --display <server>  Display server/desktop: x11 (XFCE) | wayland (KDE Plasma)
                           wayland is not usable yet — see 'Known blockers' in
-                          docs/wayland-anland.md (asked when omitted, default: x11)
+                          docs/wayland-anland.md
+                          (asked interactively when omitted; defaults to x11 in scripted runs)
       --no-proot          Install Termux native only (skip proot)
       --proot-only        Install proot only (skip Termux native setup, for an extra distro)
       --no-conky          Turn off Conky autostart (saves battery; re-enable in XFCE Session and Startup)
@@ -195,6 +204,7 @@ Environment variables:
   DISTRO=archlinux        Same as --distro
   USERNAME=<username>     Same as --user
   DISPLAY_SERVER=wayland  Same as --display
+  PROOT_SHELL=zsh         proot interactive shell: bash (default) | zsh
   SKIP_PROOT=true         Same as --no-proot
   PROOT_ONLY=true         Same as --proot-only
   SKIP_CONKY=true         Same as --no-conky

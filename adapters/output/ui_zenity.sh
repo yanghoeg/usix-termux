@@ -10,27 +10,39 @@
 source "$(dirname "${BASH_SOURCE[0]}")/ui_lang.sh"
 
 ui_info() {
-    zenity --info \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[INFO] %s\n' "$1"
+        return 0
+    fi
+    zenity --info --no-markup \
         --title="Termux XFCE Installer" \
         --text="$1" \
         --width=400 2>/dev/null \
-    || echo "[INFO] $1"  # zenity 실패 시 터미널 fallback
+    || printf '[INFO] %s\n' "$1"  # zenity 실패 시 터미널 fallback
 }
 
 ui_warn() {
-    zenity --warning \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[WARN] %s\n' "$1"
+        return 0
+    fi
+    zenity --warning --no-markup \
         --title="$(msg "Warning" "경고")" \
         --text="$1" \
         --width=400 2>/dev/null \
-    || echo "[WARN] $1"
+    || printf '[WARN] %s\n' "$1"
 }
 
 ui_error() {
-    zenity --error \
+    if [ "${UI_NONBLOCKING_LOG:-false}" = true ]; then
+        printf '[ERROR] %s\n' "$1" >&2
+        return 0
+    fi
+    zenity --error --no-markup \
         --title="$(msg "Error" "오류")" \
         --text="$1" \
         --width=400 2>/dev/null \
-    || echo "[ERROR] $1" >&2
+    || printf '[ERROR] %s\n' "$1" >&2
 }
 
 ui_select() {
@@ -47,19 +59,19 @@ ui_select() {
     done
 
     local result
-    result=$(zenity --list --radiolist \
+    result=$(zenity --list --radiolist --no-markup \
         --title="$title" \
         --text="$prompt" \
         --column="$(msg "Select" "선택")" --column="$(msg "Item" "항목")" \
-        "${zenity_args[@]}" \
-        --width=500 --height=400 2>/dev/null) || return 1
+        --width=500 --height=400 \
+        -- "${zenity_args[@]}" 2>/dev/null) || return 1
 
-    echo "$result"
+    printf '%s\n' "$result"
 }
 
 ui_confirm() {
     local message="$1"
-    zenity --question \
+    zenity --question --no-markup \
         --title="$(msg "Confirm" "확인")" \
         --text="$message" \
         --width=400 2>/dev/null
@@ -69,7 +81,7 @@ ui_input() {
     local prompt="$1"
     local default="${2:-}"
 
-    zenity --entry \
+    zenity --entry --no-markup \
         --title="$(msg "Input" "입력")" \
         --text="$prompt" \
         --entry-text="$default" \

@@ -177,15 +177,18 @@ DISTRO=ubuntu USERNAME=desktop bash install.sh
 
 CLI options override their environment equivalents. Missing distro/user values can
 still prompt; supplying flags alone does not guarantee unattended execution.
-Usernames must match `[a-z_][a-z0-9_-]{0,31}`. `--no-proot` cannot be combined with
-`--proot-only`, `--distro`, or `--user`.
+Usernames must match `[a-z_][a-z0-9_-]{0,31}` (`root` and `alarm` are reserved and
+rejected). `--no-proot` cannot be combined with `--proot-only`, `--distro`, or
+`--user`.
 
 **Language.** Without `--lang` or `INSTALL_LANG`, the installer uses Korean when
 `LC_ALL`/`LC_MESSAGES`/`LANG` starts with `ko` or the Android system language
 (`getprop persist.sys.locale`, falling back to `ro.product.locale`) is Korean, and
 English otherwise. This covers the messages printed by `install.sh`, its prompts and
-`--help`. App Installer and the generated runtime commands (`startXFCE` dialogs,
-`prun` errors) are still in Korean for now.
+`--help`, and `LANG=ko_KR.UTF-8` is exported in Termux shell RC files only when the
+resolved installer language is Korean (`--lang en` leaves English locale defaults).
+App Installer and the generated runtime commands (`startXFCE` dialogs, `prun` errors)
+are still in Korean for now.
 
 **Log and progress.** Every `install.sh` run writes its full output to
 `~/termux-xfce-install.log` (set `TERMUX_XFCE_INSTALL_LOG=""` to disable), overwriting
@@ -419,6 +422,7 @@ gpu-info    # show Adreno GPU model
 zink        # run app with Zink forced
 hud         # run app with FPS overlay
 zrunhud     # run proot app with Zink + FPS overlay
+shutdown    # terminate all Termux user processes (kill -9 -1)
 ```
 
 ## What Gets Installed
@@ -495,8 +499,11 @@ sv status sshd      # check
 sv up sshd          # start now
 ```
 
-The installer creates `~/.termux/boot/start-services`, which takes a `termux-wake-lock`
-and then starts runit. An existing file is never overwritten.
+The installer creates `~/.termux/boot/start-services`, which starts runit and acquires
+`termux-wake-lock` when at least one runit service is enabled (preventing unnecessary
+battery drain when no background services are enabled; stopping the desktop also
+preserves the wake-lock while runit services remain active). An existing file is never
+overwritten.
 
 > Android requires the Termux:Boot app to be **opened at least once** after install
 > before it becomes active.
@@ -630,6 +637,7 @@ Run from the usix-termux checkout:
 bash tests/run_tests.sh
 bash tests/run_tests.sh install_matrix
 bash tests/run_tests.sh display_wayland modern_install
+bash app-installer/tests/run_tests.sh
 ```
 
 The runner is the source of truth for suite names and test counts. Host coverage

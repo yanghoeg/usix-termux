@@ -54,7 +54,10 @@ mock_pkg_adapter() {
     pkg_autoremove()      { _record_call "pkg_autoremove"; }
     pkg_is_installed() {
         local pkg="$1"
-        grep -qw "$pkg" <<< "$MOCK_INSTALLED_PKGS"
+        case " $MOCK_INSTALLED_PKGS " in
+            *" $pkg "*) return 0 ;;
+            *) return 1 ;;
+        esac
     }
     # NOTE: 옛 구현(`shift; bash -c "$*"`)은 첫 인자(보통 "bash")를 떨어뜨린 뒤
     # 잔여 `-c "..."` 를 다시 `bash -c "..."` 로 감싸 invalid option 에러로 침묵 종료했다.
@@ -138,13 +141,20 @@ setup_fs_sandbox() {
     local sandbox="$1"
     export HOME="${sandbox}/home"
     export PREFIX="${sandbox}/usr"
+    export TMPDIR="${sandbox}/tmp"
+    export XDG_CONFIG_HOME="${HOME}/.config"
+    export XDG_CACHE_HOME="${HOME}/.cache"
+    unset PROOT_ROOTFS_BASE
     mkdir -p \
+        "${TMPDIR}" \
         "${HOME}/.termux" \
         "${HOME}/.config/termux-xfce" \
         "${HOME}/.config/autostart" \
+        "${HOME}/.cache" \
         "${HOME}/.shortcuts" \
         "${HOME}/.fonts" \
         "${HOME}/Desktop" \
+        "${PREFIX}/tmp" \
         "${PREFIX}/etc/apt/sources.list.d" \
         "${PREFIX}/bin" \
         "${PREFIX}/lib" \

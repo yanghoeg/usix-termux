@@ -41,7 +41,8 @@ _test_prompt_login_shell_does_not_execute_branch() {
     git symbolic-ref HEAD 'refs/heads/$(touch${IFS}prompt-login)'
     export STABILITY_PROMPT
     # Run the normal interactive login Bash prompt expansion as well as @P.
-    HISTFILE=/dev/null bash --noprofile --norc --login -i > "$STABILITY_SB/login.log" 2>&1 <<'LOGIN'
+    # --noediting avoids GNU Readline horizontal-scroll ('<') hiding long prompts when run without a PTY.
+    HISTFILE=/dev/null bash --noediting --noprofile --norc --login -i > "$STABILITY_SB/login.log" 2>&1 <<'LOGIN'
 source "$STABILITY_PROMPT"
 
 exit

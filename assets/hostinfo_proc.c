@@ -26,8 +26,28 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+static int g_btop_for_this_proc = 0;
+
+__attribute__((constructor))
+static void hostinfo_proc_init(void)
+{
+    const char *v = getenv("TERMUX_XFCE_HOSTINFO_BTOP");
+#ifdef __ANDROID__
+    const char *prog = getprogname();
+#else
+    const char *prog = program_invocation_short_name;
+#endif
+    if (v && strcmp(v, "1") == 0 && prog && strcmp(prog, "btop") == 0) {
+        g_btop_for_this_proc = 1;
+        /* btop이 띄우는 하위 프로세스로 root UID 위장이 상속되지 않게 비운다 */
+        unsetenv("TERMUX_XFCE_HOSTINFO_BTOP");
+    }
+}
+
 static int btop_mode(void)
 {
+    if (g_btop_for_this_proc)
+        return 1;
     const char *v = getenv("TERMUX_XFCE_HOSTINFO_BTOP");
     return v && strcmp(v, "1") == 0;
 }
@@ -50,21 +70,27 @@ static int bridged(const char *path, char alt[PATH_MAX])
 {
     const char *dir = getenv("TERMUX_XFCE_HOSTINFO");
     const char *name;
+    int n;
 
     if (!path || !dir || !*dir)
         return 0;
-    if (btop_net(path))
-        return snprintf(alt, PATH_MAX, "%s/net/%s", dir, path + 15) < PATH_MAX;
+    if (btop_net(path)) {
+        n = snprintf(alt, PATH_MAX, "%s/net/%s", dir, path + 15);
+        return n >= 0 && n < PATH_MAX;
+    }
     /* hostinfo_net이 쓰는 proc_net/dev — htop 네트워크 미터·psutil·ifconfig가 /proc/net/dev를 읽는다 */
-    if (strncmp(path, "/proc/net/", 10) == 0)
-        return snprintf(alt, PATH_MAX, "%s/proc_net/%s", dir, path + 10) < PATH_MAX;
+    if (strncmp(path, "/proc/net/", 10) == 0) {
+        n = snprintf(alt, PATH_MAX, "%s/proc_net/%s", dir, path + 10);
+        return n >= 0 && n < PATH_MAX;
+    }
     if (strncmp(path, "/proc/", 6) != 0)
         return 0;
     name = path + 6;
     if (strcmp(name, "stat") != 0 && strcmp(name, "uptime") != 0 && strcmp(name, "loadavg") != 0 &&
         !(btop_mode() && (strcmp(name, "cpuinfo") == 0 || strcmp(name, "filesystems") == 0)))
         return 0;
-    return snprintf(alt, PATH_MAX, "%s/%s", dir, name) < PATH_MAX;
+    n = snprintf(alt, PATH_MAX, "%s/%s", dir, name);
+    return n >= 0 && n < PATH_MAX;
 }
 
 FILE *fopen(const char *path, const char *mode)
@@ -72,20 +98,28 @@ FILE *fopen(const char *path, const char *mode)
     static FILE *(*real)(const char *, const char *);
     char alt[PATH_MAX];
     FILE *f, *g;
-    int error;
+    int saved_errno = errno, error;
 
     if (!real)
         real = (FILE *(*)(const char *, const char *))dlsym(RTLD_NEXT, "fopen");
+    if (!mode) {
+        errno = EINVAL;
+        return NULL;
+    }
     /* /proc/cpuinfo는 열리지만 model name이 없다 — btop 모드면 먼저 브리지 파일을 연다 */
     if (path && strcmp(path, "/proc/cpuinfo") == 0 && mode[0] == 'r' && !strchr(mode, '+') &&
-        bridged(path, alt) && (g = real(alt, mode)))
+        bridged(path, alt) && (g = real(alt, mode))) {
+        errno = saved_errno;
         return g;
+    }
     f = real(path, mode);
     error = errno;
     if (f || !bridged_error(path, error) || mode[0] != 'r' || strchr(mode, '+') || !bridged(path, alt))
         return f;
     g = real(alt, mode);
-    if (!g)
+    if (g)
+        errno = saved_errno;
+    else
         errno = btop_net(path) ? ENOENT : error;
     return g;
 }
@@ -95,17 +129,27 @@ static int open_bridged(int dirfd, const char *path, int flags, mode_t mode)
 {
     static int (*real)(int, const char *, int, ...);
     char alt[PATH_MAX];
-    int fd, error;
+    int fd, saved_errno = errno, error;
+    int rdonly = (flags & O_ACCMODE) == O_RDONLY && !(flags & (O_CREAT | O_TRUNC | O_APPEND));
 
     if (!real)
         real = (int (*)(int, const char *, int, ...))dlsym(RTLD_NEXT, "openat");
+    if (rdonly && path && strcmp(path, "/proc/cpuinfo") == 0 && bridged(path, alt)) {
+        fd = real(AT_FDCWD, alt, flags, mode);
+        if (fd >= 0) {
+            errno = saved_errno;
+            return fd;
+        }
+        errno = saved_errno;
+    }
     fd = real(dirfd, path, flags, mode);
     error = errno;
-    if (fd >= 0 || !bridged_error(path, error) || (flags & O_ACCMODE) != O_RDONLY ||
-        (flags & (O_CREAT | O_TRUNC | O_APPEND)) || !bridged(path, alt))
+    if (fd >= 0 || !bridged_error(path, error) || !rdonly || !bridged(path, alt))
         return fd;
-    fd = real(dirfd, alt, flags, mode);
-    if (fd < 0)
+    fd = real(AT_FDCWD, alt, flags, mode);
+    if (fd >= 0)
+        errno = saved_errno;
+    else
         errno = btop_net(path) ? ENOENT : error;
     return fd;
 }
@@ -144,7 +188,7 @@ static int access_bridged(int dirfd, const char *path, int mode, int flags)
 {
     static int (*real)(int, const char *, int, int);
     char alt[PATH_MAX];
-    int rc, error;
+    int rc, saved_errno = errno, error;
 
     if (!real)
         real = (int (*)(int, const char *, int, int))dlsym(RTLD_NEXT, "faccessat");
@@ -152,8 +196,10 @@ static int access_bridged(int dirfd, const char *path, int mode, int flags)
     error = errno;
     if (rc == 0 || !bridged_error(path, error) || (mode & (W_OK | X_OK)) || !bridged(path, alt))
         return rc;
-    rc = real(dirfd, alt, mode, flags);
-    if (rc != 0)
+    rc = real(AT_FDCWD, alt, mode, flags);
+    if (rc == 0)
+        errno = saved_errno;
+    else
         errno = btop_net(path) ? ENOENT : error;
     return rc;
 }
@@ -196,15 +242,18 @@ static int stat_bridged(int dirfd, const char *path, struct stat *st, int flags)
 {
     static int (*real)(int, const char *, struct stat *, int);
     char alt[PATH_MAX];
-    int rc;
+    int rc, saved_errno = errno, error;
 
     if (!real)
         real = (int (*)(int, const char *, struct stat *, int))dlsym(RTLD_NEXT, "fstatat");
     rc = real(dirfd, path, st, flags);
-    if (rc == 0 || !bridged_error(path, errno) || !path || strncmp(path, "/sys/class/net/", 15) != 0 || !bridged(path, alt))
+    error = errno;
+    if (rc == 0 || !bridged_error(path, error) || !path || strncmp(path, "/sys/class/net/", 15) != 0 || !bridged(path, alt))
         return rc;
-    if (real(AT_FDCWD, alt, st, flags) == 0)
+    if (real(AT_FDCWD, alt, st, flags) == 0) {
+        errno = saved_errno;
         return 0;
+    }
     errno = ENOENT;
     return -1;
 }
@@ -212,6 +261,11 @@ static int stat_bridged(int dirfd, const char *path, struct stat *st, int flags)
 int stat(const char *path, struct stat *st)
 {
     return stat_bridged(AT_FDCWD, path, st, 0);
+}
+
+int lstat(const char *path, struct stat *st)
+{
+    return stat_bridged(AT_FDCWD, path, st, AT_SYMLINK_NOFOLLOW);
 }
 
 int fstatat(int dirfd, const char *path, struct stat *st, int flags)

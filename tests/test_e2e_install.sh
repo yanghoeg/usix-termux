@@ -491,7 +491,8 @@ _test_dbus_propagate_no_usr_bin_env() {
         echo "[ASSERT] /usr/bin/env 경로가 남아있음 — Termux에서 실행 불가" >&2
         return 1
     fi
-    assert_file_contains "$desktop" '^Exec=dbus-update-activation-environment --all$'
+    assert_file_contains "$desktop" '^Exec=dbus-update-activation-environment DISPLAY '
+    assert_file_not_contains "$desktop" '--all'
 }
 it "dbus-propagate autostart에 /usr/bin/env 경로가 없다" _test_dbus_propagate_no_usr_bin_env
 

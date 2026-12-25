@@ -27,6 +27,23 @@ PKG_APT_OPTS=(
 # 명령 출력은 설치 로그에만 쌓고, 터미널에는 경과 시간과 마지막 출력 줄 한 줄을 갱신한다.
 # 5분 동안 출력이 없으면 한 번 경고하고, 실패하면 마지막 20줄을 보여 준다.
 # _PKG_PROGRESS_TTY·_PKG_PROGRESS_STALL은 테스트용 주입점이다.
+_pkg_tmp_base() {
+    local base="${TMPDIR:-${PREFIX:+$PREFIX/tmp}}"
+    if [ -z "$base" ] || [ ! -d "$base" ]; then
+        base="/tmp"
+    fi
+    printf '%s' "$base"
+}
+
+_pkg_kill_tree() {
+    local p="$1" sig="${2:-TERM}" c
+    [ -n "$p" ] || return 0
+    for c in $(pgrep -P "$p" 2>/dev/null || true); do
+        _pkg_kill_tree "$c" "$sig"
+    done
+    kill "-$sig" "$p" 2>/dev/null || true
+}
+
 _pkg_progress_run() {
     local log="${TERMUX_XFCE_INSTALL_LOG:-}" tty="${_PKG_PROGRESS_TTY:-/dev/tty}"
     local stall="${_PKG_PROGRESS_STALL:-300}"
@@ -36,12 +53,18 @@ _pkg_progress_run() {
         return
     fi
     local out pid rc=0 start size last_size=-1 last_change elapsed line warned=false
-    out=$(mktemp "${TMPDIR:-$PREFIX/tmp}/pkg-progress.XXXXXX") || { "$@"; return; }
-    "$@" >"$out" 2>&1 &
+    local prev_int prev_term interrupted_sig="" tmp_base
+    tmp_base=$(_pkg_tmp_base)
+    out=$(mktemp "$tmp_base/pkg-progress.XXXXXX") || { "$@"; return; }
+    prev_int=$(trap -p INT || true)
+    prev_term=$(trap -p TERM || true)
+    INSTALL_PROGRESS=false "$@" >"$out" 2>&1 &
     pid=$!
+    trap 'interrupted_sig=INT; _pkg_kill_tree "$pid" TERM' INT
+    trap 'interrupted_sig=TERM; _pkg_kill_tree "$pid" TERM' TERM
     start=$SECONDS
     last_change=$SECONDS
-    while kill -0 "$pid" 2>/dev/null; do
+    while [ -z "$interrupted_sig" ] && kill -0 "$pid" 2>/dev/null; do
         size=$(wc -c <"$out" 2>/dev/null) || size=0
         if [ "$size" != "$last_size" ]; then
             last_size=$size
@@ -49,35 +72,51 @@ _pkg_progress_run() {
         fi
         elapsed=$((SECONDS - start))
         line=$(tail -c 400 "$out" 2>/dev/null | tr '\r' '\n' |
-            sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c 1-60)
-        printf '\r\033[K    [%d:%02d] %s' $((elapsed / 60)) $((elapsed % 60)) "$line" >"$tty"
+            sed -e 's/\x1b\[[0-9;]*[A-Za-z]//g' -e '/^[[:space:]]*$/d' | tail -n 1 | cut -c 1-60) || line=""
+        printf '\r\033[K    [%d:%02d] %s' $((elapsed / 60)) $((elapsed % 60)) "$line" >"$tty" 2>/dev/null || true
         if [ "$warned" = false ] && [ $((SECONDS - last_change)) -ge "$stall" ]; then
             warned=true
-            printf '\r\033[K' >"$tty"
+            printf '\r\033[K' >"$tty" 2>/dev/null || true
             ui_warn "$(msg "No output for 5 minutes. Check the network and keep Termux in the foreground; if it never moves, press Ctrl+C and rerun — installed packages are skipped." "5분 동안 출력이 없습니다. 네트워크를 확인하고 Termux를 화면에 띄워 두세요. 계속 멈춰 있으면 Ctrl+C 후 다시 실행하세요 — 설치된 패키지는 건너뜁니다.")"
         fi
-        sleep 1
+        sleep 1 || true
     done
-    wait "$pid" || rc=$?
-    printf '\r\033[K' >"$tty"
+    if [ -n "$interrupted_sig" ]; then
+        local _wait_i=0
+        while kill -0 "$pid" 2>/dev/null && [ "$_wait_i" -lt 20 ]; do
+            command sleep 0.1 2>/dev/null || break
+            _wait_i=$((_wait_i + 1))
+        done
+        kill -0 "$pid" 2>/dev/null && _pkg_kill_tree "$pid" KILL
+    fi
+    wait "$pid" 2>/dev/null || rc=$?
+    if [ -n "$prev_int" ]; then eval "$prev_int"; else trap - INT; fi
+    if [ -n "$prev_term" ]; then eval "$prev_term"; else trap - TERM; fi
+    printf '\r\033[K' >"$tty" 2>/dev/null || true
     cat "$out" >>"$log" 2>/dev/null || true
-    if [ "$rc" -ne 0 ]; then
-        tail -n 20 "$out" >&2
+    if [ -z "$interrupted_sig" ] && [ "$rc" -ne 0 ]; then
+        tail -n 20 "$out" >&2 || true
     fi
     rm -f "$out"
+    case "$interrupted_sig" in
+        INT)  return 130 ;;
+        TERM) return 143 ;;
+    esac
     return "$rc"
 }
 
 pkg_update() {
     # 일부 미러 fetch 실패(exit 100)는 캐시된 인덱스로 계속 진행 가능 — 관대 처리.
     # Why: tur.kcubeterm.com 등 외부 미러 동기화 지연이 전체 설치를 중단시키는 일을 방지.
-    local tmplog exit_code pipefail_was_enabled=false
-    tmplog=$(mktemp)
+    # LC_ALL=C로 고정하여 한국어 로케일 세션에서도 영문 진단 문자열 매칭이 동작하게 한다.
+    local tmplog exit_code pipefail_was_enabled=false tmp_base
+    tmp_base=$(_pkg_tmp_base)
+    tmplog=$(mktemp "$tmp_base/pkg-update.XXXXXX") || return 1
     if shopt -qo pipefail; then
         pipefail_was_enabled=true
     fi
     set +o pipefail
-    pkg update -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" 2>&1 | tee "$tmplog"
+    LC_ALL=C pkg update -y "${PKG_APT_OPTS[@]}" -o Dpkg::Options::="--force-confold" 2>&1 | tee "$tmplog"
     exit_code=${PIPESTATUS[0]}
     if [ "$pipefail_was_enabled" = true ]; then
         set -o pipefail
@@ -108,12 +147,12 @@ pkg_remove() {
 
 pkg_is_installed() {
     local status
-    status=$(dpkg-query -W -f='${Status}' "$1" 2>/dev/null) || return 1
+    status=$(dpkg-query -W -f='${Status}' -- "$1" 2>/dev/null) || return 1
     [ "${status#* }" = 'ok installed' ]
 }
 
 pkg_autoremove() {
-    apt autoremove -y
+    apt autoremove -y || return $?
     apt autoclean -y
 }
 
@@ -124,8 +163,9 @@ pkg_autoremove() {
 pkg_install_deb_url() {
     local url="$1"
     local expected_sha256="${2:-}"
-    local work deb package version architecture installed expected
-    work=$(mktemp -d "${TMPDIR:-/tmp}/termux-deb.XXXXXX") || return 1
+    local work deb package version architecture installed expected tmp_base
+    tmp_base=$(_pkg_tmp_base)
+    work=$(mktemp -d "$tmp_base/termux-deb.XXXXXX") || return 1
     deb="$work/package.deb"
 
     wget -q "$url" -O "$deb" || { rm -rf "$work"; return 1; }

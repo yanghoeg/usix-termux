@@ -19,6 +19,28 @@ LOG="$SCRIPT_DIR/tests/autopilot.log"
 PROOT_USER="${PROOT_USER:-tester}"
 SKIP_APPS="${SKIP_APPS:-0}"
 DISTROS="${DISTROS:-ubuntu archlinux}"
+
+if [ "${AUTOPILOT_DESTROY:-0}" != "1" ]; then
+    echo "[ERROR] autopilot.sh는 지정한 proot 컨테이너($DISTROS)를 삭제(proot-distro remove)합니다." >&2
+    echo "        실기기 파괴 실행을 의도한 경우에만 AUTOPILOT_DESTROY=1 을 지정하세요." >&2
+    exit 2
+fi
+
+_CFG_FILE="${HOME}/.config/termux-xfce/config"
+_CFG_BACKUP=""
+if [ -f "$_CFG_FILE" ]; then
+    _CFG_BACKUP=$(mktemp "${TMPDIR:-/tmp}/autopilot-cfg.XXXXXX") || exit 1
+    cp -p "$_CFG_FILE" "$_CFG_BACKUP" || exit 1
+fi
+_restore_autopilot_cfg() {
+    if [ -n "$_CFG_BACKUP" ] && [ -f "$_CFG_BACKUP" ]; then
+        mkdir -p "${_CFG_FILE%/*}" 2>/dev/null || true
+        cp -p "$_CFG_BACKUP" "$_CFG_FILE" 2>/dev/null || true
+        rm -f "$_CFG_BACKUP"
+    fi
+}
+trap _restore_autopilot_cfg EXIT INT TERM
+
 exec > >(tee -a "$LOG") 2>&1
 
 # proot 제거 헬퍼 — 미설치도 안전 (no-op)
@@ -27,6 +49,7 @@ _teardown() {
     PROOT_DISTRO="$distro" PROOT_USER="$PROOT_USER" \
     bash -c '
         set -uo pipefail
+        source app-installer/lib/proot_path.sh
         source ports/ui.sh
         source adapters/output/ui_terminal.sh
         case "$PROOT_DISTRO" in
@@ -58,7 +81,11 @@ for distro in $DISTROS; do
     # ── 단계 A: 사전 teardown ────────────────────────────────────
     echo ""
     echo "▶ [A] 사전 teardown ($distro)"
-    _teardown "$distro" || true
+    if ! _teardown "$distro"; then
+        echo "  ✗ 사전 teardown 실패 ($distro)"
+        OVERALL_RC=1
+        continue
+    fi
 
     # ── 단계 B: install.sh --proot-only ──────────────────────────
     echo ""
@@ -78,7 +105,10 @@ for distro in $DISTROS; do
     if [ "$SKIP_APPS" != "1" ]; then
         echo ""
         echo "▶ [C] app-installer 배치 테스트 ($distro)"
-        bash tests/batch_test_appinstaller.sh "$distro" "$PROOT_USER" || true
+        if ! bash tests/batch_test_appinstaller.sh "$distro" "$PROOT_USER"; then
+            echo "  ✗ app-installer 배치 실패 ($distro)"
+            OVERALL_RC=1
+        fi
     else
         echo ""
         echo "▶ [C] app-installer 배치 — SKIP_APPS=1 → 생략"
@@ -87,7 +117,10 @@ for distro in $DISTROS; do
     # ── 단계 D: 사이클 종료 teardown ─────────────────────────────
     echo ""
     echo "▶ [D] 사이클 종료 teardown ($distro)"
-    _teardown "$distro" || true
+    if ! _teardown "$distro"; then
+        echo "  ✗ 종료 teardown 실패 ($distro)"
+        OVERALL_RC=1
+    fi
 
     echo ""
     echo "◀◀◀ [사이클: $distro] 종료 ─────────────────────────────────"

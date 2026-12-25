@@ -88,6 +88,17 @@ static void check_overrides(const char *catalog_root) {
     assert(!strncmp(warning, "이 실행 아이콘은", strlen("이 실행 아이콘은")));
     assert(TLS_IS_LAUNCHER == 1);
     TLS_IS_LAUNCHER = 0;
+
+    /* Missing catalog lookups must not clobber errno, and empty/"_" keys or NULL
+       ngettext singular must never return PO header metadata or crash. */
+    errno = EPERM;
+    assert(!strcmp(dgettext("nonexistent_domain_xyz", "untranslated_xyz"), "untranslated_xyz"));
+    assert(errno == EPERM);
+    errno = EINVAL;
+    assert(!strcmp(gettext(""), ""));
+    assert(!strcmp(gettext("_"), "_"));
+    assert(!strcmp(ngettext(NULL, "items", 2), "items"));
+    assert(errno == EINVAL);
 }
 
 enum { MO_SIZE = 160, ORIGINAL_TABLE = 29, TRANSLATION_TABLE = 37,
@@ -314,9 +325,29 @@ static void mock_secondary_text(void *dialog, const char *format, ...) {
 
 static void mock_secondary_markup(void *dialog, const char *format, ...) {
     assert(dialog == &dialog_object);
+    ++secondary_markup_call.calls;
+    secondary_markup_call.null_format = format == NULL;
+    secondary_markup_call.format[0] = secondary_markup_call.text[0] = '\0';
+    if (!format) return;
+    snprintf(secondary_markup_call.format, sizeof(secondary_markup_call.format), "%s", format);
+    /* Mirror GTK3's gtk_message_dialog_format_secondary_markup, which formats
+       via g_markup_vprintf_escaped (escaping %s arguments while keeping markup
+       in the format string). Passing ("%s", "<b>...</b>") would double-escape. */
     va_list args;
     va_start(args, format);
-    record_dialog_call(&secondary_markup_call, format, args);
+    if (!strcmp(format, "%s")) {
+        const char *arg = va_arg(args, const char *);
+        size_t o = 0;
+        for (; *arg && o + 6 < sizeof(secondary_markup_call.text); ++arg) {
+            if (*arg == '<') o += (size_t)sprintf(secondary_markup_call.text + o, "&lt;");
+            else if (*arg == '>') o += (size_t)sprintf(secondary_markup_call.text + o, "&gt;");
+            else if (*arg == '&') o += (size_t)sprintf(secondary_markup_call.text + o, "&amp;");
+            else secondary_markup_call.text[o++] = *arg;
+        }
+        secondary_markup_call.text[o] = '\0';
+    } else {
+        assert(vsnprintf(secondary_markup_call.text, sizeof(secondary_markup_call.text), format, args) >= 0);
+    }
     va_end(args);
 }
 
@@ -361,6 +392,11 @@ static void check_whole_string_overrides(void) {
     assert(!strcmp(window_title, "스크립트"));
     gtk_window_set_title(&dialog_object, "Timeout was reached");
     assert(!strcmp(window_title, "시간 제한에 도달했습니다"));
+    /* Plain-text setters must not apply case/underscore/tag-stripping fallback to user data. */
+    gtk_window_set_title(&dialog_object, "scripts");
+    assert(!strcmp(window_title, "scripts"));
+    gtk_window_set_title(&dialog_object, "_info_");
+    assert(!strcmp(window_title, "_info_"));
 }
 
 static void check_long_and_escaped_dialogs(void) {
@@ -375,13 +411,15 @@ static void check_long_and_escaped_dialogs(void) {
     gtk_message_dialog_format_secondary_markup(&dialog_object, "%s", long_text);
     assert(!strcmp(secondary_markup_call.text, long_text));
 
-    /* The markup constructor escapes its arguments like GTK. */
+    /* The markup constructor and secondary markup both escape arguments once like GTK. */
     unsigned before = set_markup_calls;
     r_markup_vprintf_escaped = mock_markup_vprintf_escaped;
     gtk_message_dialog_new_with_markup(&parent_object, 1, 2, 3, "<b>%s</b>", "a<b>&c");
+    gtk_message_dialog_format_secondary_markup(&dialog_object, "<b>%s</b>", "a<b>&c");
     r_markup_vprintf_escaped = NULL;
-    assert(markup_escape_calls == 1);
+    assert(markup_escape_calls == 2);
     assert(!strcmp(new_call.text, "<b>a&lt;b&gt;&amp;c</b>"));
+    assert(!strcmp(secondary_markup_call.text, "<b>a&lt;b&gt;&amp;c</b>"));
     assert(set_markup_calls == before + 1 && !strcmp(primary_markup, "<b>a&lt;b&gt;&amp;c</b>"));
 }
 
@@ -434,7 +472,7 @@ static void check_dialogs(void) {
     assert(!secondary_text_call.null_format && !secondary_text_call.text[0]);
 
     gtk_message_dialog_format_secondary_markup(&dialog_object, "<b>%s</b> %d%%", "value", 42);
-    assert(!secondary_markup_call.null_format && !strcmp(secondary_markup_call.format, "%s"));
+    assert(!secondary_markup_call.null_format && strcmp(secondary_markup_call.format, "%s") != 0);
     assert(!strcmp(secondary_markup_call.text, "<b>value</b> 42%"));
     gtk_message_dialog_format_secondary_markup(&dialog_object, "%s", "File");
     assert(!strcmp(secondary_markup_call.text, "파일"));

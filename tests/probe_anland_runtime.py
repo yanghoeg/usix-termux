@@ -59,8 +59,15 @@ if name == 'startplasma-wayland':
     # compositor's own DISPLAY/WAYLAND_DISPLAY, and keeps running when that shell
     # dies — which is exactly why the supervisor has to respawn it.
     env = dict(os.environ, DISPLAY=':91', WAYLAND_DISPLAY=path.name)
-    subprocess.Popen([str(pathlib.Path(sys.argv[0]).parent / 'plasmashell')], env=env)
-    while not stopping: time.sleep(0.05)
+    child = subprocess.Popen([str(pathlib.Path(sys.argv[0]).parent / 'plasmashell')], env=env)
+    while not stopping:
+        if child and child.poll() is not None:
+            child = None
+        time.sleep(0.05)
+    if child:
+        child.terminate()
+        try: child.wait(timeout=2)
+        except subprocess.TimeoutExpired: child.kill(); child.wait()
     if sock: sock.close(); path.unlink(missing_ok=True)
     sys.exit(0)
 while not stopping: time.sleep(0.05)
@@ -74,9 +81,16 @@ for name in ('dbus-run-session', 'anland', 'anland-compatible', 'am', 'pipewire'
 shutil.copyfile(root / 'runtime' / 'anland-session.sh', bin_dir / 'termux-xfce-anland-session')
 
 def alive(pid):
-    try: os.kill(pid, 0)
-    except ProcessLookupError: return False
-    return True
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    try:
+        stat = Path(f'/proc/{pid}/stat').read_text()
+        state = stat.rsplit(')', 1)[1].split()[0]
+        return state != 'Z'
+    except OSError:
+        return False
 
 _case_seq = 0
 
